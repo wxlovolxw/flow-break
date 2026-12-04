@@ -157,7 +157,7 @@ function preview(position) {
   draw();
 }
 
-function location(event) {
+function mapPosition(event) {
   const bounds = canvas.getBoundingClientRect();
   return {
     x: Math.floor((event.clientX - bounds.left) / bounds.width * level.width),
@@ -165,10 +165,10 @@ function location(event) {
   };
 }
 
-canvas.addEventListener('pointermove', event => { if (editable() && event.pointerType === 'mouse') preview(location(event)); });
+canvas.addEventListener('pointermove', event => { if (editable() && event.pointerType === 'mouse') preview(mapPosition(event)); });
 canvas.addEventListener('pointerleave', () => { if (editable()) preview(null); });
 canvas.addEventListener('click', event => {
-  select(location(event));
+  select(mapPosition(event));
 });
 canvas.addEventListener('focus', () => { if (editable() && canvas.matches(':focus-visible')) preview(cursor); });
 canvas.addEventListener('blur', () => { if (editable()) preview(null); });
