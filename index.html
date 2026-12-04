@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FLOW:BREAK — 출구 쏠림</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="mast">
+    <div class="brand">FLOW<span>:</span>BREAK</div>
+    <span class="level">첫 번째 맵 <i></i> 출구 쏠림</span>
+  </header>
+  <main>
+    <section class="intro">
+      <div><h1>출구 쏠림</h1><p>펜스 하나로 흐름을 바꿔 제한 시간 안에 더 많은 사람을 통과시키세요.</p></div>
+      <div class="goal">목표 <strong id="goal"></strong></div>
+    </section>
+    <div class="workspace">
+      <section class="board" aria-label="시뮬레이션 지도">
+        <div class="board-top"><h2>이동 지도</h2><label class="switch"><input id="heat" type="checkbox" disabled> 밀도 보기</label></div>
+        <canvas id="map" width="1020" height="690" tabindex="0" aria-label="펜스 배치 지도. 방향키로 위치를 선택하고 Enter로 배치합니다."></canvas>
+        <div class="legend"><span><i class="dot entrance"></i> 입구</span><span><i class="dot exit"></i> 출구</span><span><i class="dot fence"></i> 가이드 펜스</span><span id="heat-key" hidden><i class="dot heat"></i> 체류 밀도</span></div>
+      </section>
+      <aside class="controls" aria-label="실행과 결과">
+        <section class="panel metrics">
+          <h2>이번 실행</h2>
+          <div class="stats"><div><span>남은 시간</span><strong id="time"></strong></div><div><span>도착 인원</span><strong id="arrivals"></strong></div></div>
+          <progress id="progress" value="0" aria-label="목표 도착 인원"></progress>
+          <div class="gates"><span>출구 A <b id="a">0</b></span><span>출구 B <b id="b">0</b></span></div>
+        </section>
+        <section class="panel tools">
+          <h2>가이드 펜스 <span id="fence-status">미배치</span></h2>
+          <p id="status" role="status"></p>
+          <div class="buttons"><button id="run" type="button"></button><button id="reset" type="button" disabled>중단</button><button id="remove" type="button" disabled>펜스 회수</button></div>
+        </section>
+        <section class="panel results" aria-live="polite">
+          <h2>배치 비교</h2>
+          <div class="comparison"><span>기본 배치</span><strong id="baseline">—</strong></div>
+          <div class="comparison"><span>펜스 배치</span><strong id="result">—</strong></div>
+          <p id="verdict"></p>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <script defer src="src/levels.js"></script>
+  <script defer src="src/simulation.js"></script>
+  <script defer src="src/main.js"></script>
+</body>
+</html>
