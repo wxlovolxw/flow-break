@@ -1,103 +1,150 @@
-const indexOf = (level, x, y) => y * level.width + x;
+const dt = 1 / 60;
+const radius = 6;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 } };
 
-function fenceCells(level, fence) {
-  return fence ? [0, 1, 2].map(offset => indexOf(level, fence.x, fence.y + offset)) : [];
+function segment(object) {
+  const shape = geometry[object.type];
+  const dx = Math.cos(object.angle) * shape.half;
+  const dy = Math.sin(object.angle) * shape.half;
+  return { ax: object.x - dx, ay: object.y - dy, bx: object.x + dx, by: object.y + dy, radius: shape.radius };
 }
 
-function buildField(level, fence = null) {
-  const blocked = [...level.walls];
-  for (const cell of fenceCells(level, fence)) blocked[cell] = true;
-  const distance = new Int16Array(blocked.length).fill(-1);
-  const queue = level.exits.map(({ x, y }) => indexOf(level, x, y));
-  for (const cell of queue) distance[cell] = 0;
-  const adjacent = cell => [cell + 1, cell - level.width, cell + level.width, cell - 1];
-  for (let i = 0; i < queue.length; i++) {
-    const cell = queue[i];
-    for (const next of adjacent(cell)) {
-      if (blocked[next] || distance[next] !== -1) continue;
-      distance[next] = distance[cell] + 1;
-      queue.push(next);
+function nearest(x, y, line) {
+  const dx = line.bx - line.ax;
+  const dy = line.by - line.ay;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared ? clamp(((x - line.ax) * dx + (y - line.ay) * dy) / lengthSquared, 0, 1) : 0;
+  return { x: line.ax + t * dx, y: line.ay + t * dy };
+}
+
+function validObject(level, object, others) {
+  const line = segment(object);
+  const pad = line.radius + 2;
+  if (Math.min(line.ax, line.bx) - pad < level.wall || Math.max(line.ax, line.bx) + pad > level.width - level.wall ||
+      Math.min(line.ay, line.by) - pad < level.wall + 2 || Math.max(line.ay, line.by) + pad > 276) return false;
+  for (const other of others) {
+    // Sample each axis at intervals smaller than either structure's thickness.
+    const obstacle = segment(other);
+    const intervals = Math.max(1, Math.ceil(Math.hypot(line.bx - line.ax, line.by - line.ay) / 2));
+    for (let i = 0; i <= intervals; i++) {
+      const x = line.ax + (line.bx - line.ax) * i / intervals;
+      const y = line.ay + (line.by - line.ay) * i / intervals;
+      const foot = nearest(x, y, obstacle);
+      if (Math.hypot(x - foot.x, y - foot.y) < line.radius + obstacle.radius + 1) return false;
     }
   }
-  const routes = Array.from(distance, (steps, cell) => steps > 0
-    ? adjacent(cell).filter(next => distance[next] === steps - 1)
-    : []);
-  return { distance, blocked, routes };
+  return true;
 }
 
-function validFence(level, fence) {
-  if (!Number.isInteger(fence.x) || !Number.isInteger(fence.y) || fence.x < 3 ||
-      fence.x >= level.width - 5 || fence.y < 1 || fence.y + 2 >= level.height - 1) return false;
-  if (fenceCells(level, fence).some(cell => level.walls[cell])) return false;
-  const { distance } = buildField(level, fence);
-  return level.entrances.every(({ x, y }) => distance[indexOf(level, x, y)] >= 0);
-}
-
-function createRun(level, fence = null) {
-  let randomState = level.seed;
-  const random = () => {
-    randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
-    return randomState / 4294967296;
-  };
-  const queues = level.entrances.map(({ x, y }, entrance) => ({
-    cell: indexOf(level, x, y),
-    spawned: 0,
-    people: Array.from({ length: level.peoplePerEntrance }, (_, i) => ({
-      entrance,
-      due: i * 3 + Math.floor(random() * 2),
-      stride: random() < 0.23 ? 2 : 1,
-    })),
+function startCrowd(level, objects = []) {
+  let seed = level.seed;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const people = Array.from({ length: level.people }, (_, id) => ({
+    id, x: 123 + id % 10 * 57 + random() * 15,
+    y: 290 + Math.floor(id / 10) * 14 + random() * 2,
+    vx: 0, vy: 0, speed: 68 + random() * 38,
+    space: 12 + random() * 8, preference: random() * 2 - 1, pressure: 0,
   }));
-  return {
-    level,
-    fence: fence && { ...fence },
-    ...buildField(level, fence),
-    queues,
-    exits: level.exits.map(({ x, y, interval }) => ({
-      cell: indexOf(level, x, y), interval, available: 0, arrived: 0,
-    })),
-    tick: 0, arrived: 0, people: [], density: new Uint16Array(level.walls.length),
-    limit: level.seconds * level.ticksPerSecond,
-  };
+  return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, atDeadline: null, finished: null };
 }
 
-function step(run) {
-  if (run.tick >= run.limit) return;
-  run.tick++;
-  const occupied = new Set(run.people.map(person => person.cell));
-  for (const queue of run.queues) {
-    const next = queue.people[queue.spawned];
-    if (!next || next.due >= run.tick || occupied.has(queue.cell)) continue;
-    queue.spawned++;
-    occupied.add(queue.cell);
-    run.people.push({ ...next, cell: queue.cell, previous: queue.cell, ready: run.tick + 1 });
-  }
-
-  run.people.sort((a, b) => run.distance[a.cell] - run.distance[b.cell]);
-  const remaining = [];
-  for (const person of run.people) {
-    person.previous = person.cell;
-    const exit = run.exits.find(gate => gate.cell === person.cell);
-    if (exit && exit.available <= run.tick) {
-      exit.arrived++;
-      run.arrived++;
-      exit.available = run.tick + exit.interval;
-      occupied.delete(person.cell);
-      continue;
+function constrain(person, run) {
+  const { level, obstacles } = run;
+  for (const line of obstacles) {
+    const foot = nearest(person.x, person.y, line);
+    const dx = person.x - foot.x;
+    const dy = person.y - foot.y;
+    const distance = Math.hypot(dx, dy);
+    const clearance = radius + line.radius;
+    if (distance < clearance) {
+      person.x = foot.x + (distance ? dx / distance : Math.sign(person.preference)) * clearance;
+      person.y = foot.y + (distance ? dy / distance : 0) * clearance;
     }
-    if (person.ready <= run.tick) {
-      const next = run.routes[person.cell].find(cell => !occupied.has(cell));
-      if (next !== undefined) {
-        occupied.delete(person.cell);
-        person.cell = next;
-        occupied.add(next);
-        person.ready = run.tick + person.stride;
+  }
+  person.x = clamp(person.x, level.wall + radius, level.width - level.wall - radius);
+  person.y = Math.min(person.y, level.height - level.wall - radius);
+  if (person.y < level.wall + radius) {
+    if (person.x < level.door.left + radius || person.x > level.door.right - radius) person.y = level.wall + radius;
+  }
+}
+
+function advance(run) {
+  if (run.finished !== null || run.ticks >= 3600) return;
+  run.ticks++;
+  const { people, level } = run;
+  const center = (level.door.left + level.door.right) / 2;
+  for (const person of people) {
+    const dx = center + person.preference * 10 - person.x;
+    const dy = -14 - person.y;
+    const distance = Math.hypot(dx, dy);
+    let ax = dx / distance;
+    let ay = dy / distance;
+    let pressure = 0;
+    for (const other of people) {
+      if (other === person) continue;
+      const ox = person.x - other.x;
+      const oy = person.y - other.y;
+      if (Math.abs(ox) > person.space || Math.abs(oy) > person.space) continue;
+      const separation = Math.hypot(ox, oy);
+      if (!separation || separation >= person.space) continue;
+      const weight = (person.space - separation) / person.space;
+      pressure += weight;
+      ax += ox / separation * weight * 1.28;
+      ay += oy / separation * weight * .8;
+    }
+    for (const obstacle of run.obstacles) {
+      const foot = nearest(person.x, person.y - 12, obstacle);
+      const ox = person.x - foot.x;
+      const oy = person.y - foot.y;
+      const separation = Math.hypot(ox, oy);
+      const range = obstacle.radius + 21;
+      if (separation >= range || person.y < foot.y - 3) continue;
+      const side = Math.abs(ox) > 1 ? Math.sign(ox) : Math.sign(person.preference);
+      const weight = (range - separation) / range;
+      ax += side * weight * 4.1;
+      ay += weight * .45;
+    }
+    person.pressure += (pressure - person.pressure) * .06;
+    const speed = person.speed / (1 + person.pressure * person.pressure * 7);
+    const norm = Math.max(1, Math.hypot(ax, ay));
+    person.vx += (ax / norm * speed - person.vx) * .13;
+    person.vy += (ay / norm * speed - person.vy) * .13;
+  }
+  for (const person of people) {
+    person.x += person.vx * dt;
+    person.y += person.vy * dt;
+    constrain(person, run);
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < people.length; i++) {
+      const a = people[i];
+      for (let j = i + 1; j < people.length; j++) {
+        const b = people[j];
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        if (Math.abs(dx) >= radius * 2 || Math.abs(dy) >= radius * 2) continue;
+        const distance = Math.hypot(dx, dy);
+        if (!distance || distance >= radius * 2) continue;
+        const move = (radius * 2 - distance) / (2 * distance);
+        a.x += dx * move;
+        a.y += dy * move;
+        b.x -= dx * move;
+        b.y -= dy * move;
       }
     }
-    run.density[person.cell]++;
-    remaining.push(person);
+    for (const person of people) constrain(person, run);
   }
-  run.people = remaining;
+  run.people = people.filter(person => person.y > level.wall - radius);
+  run.count = level.people - run.people.length;
+  if (run.ticks === level.seconds * 60) run.atDeadline = run.count;
+  if (run.count === level.people) {
+    run.finished = run.ticks * dt;
+    run.atDeadline ??= run.count;
+  }
 }
 
-if (typeof module !== 'undefined') module.exports = { buildField, createRun, fenceCells, indexOf, step, validFence };
+if (typeof module !== 'undefined') module.exports = { advance, dt, geometry, radius, segment, startCrowd, validObject };

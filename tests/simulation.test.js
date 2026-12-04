@@ -1,61 +1,51 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { plaza } = require('../src/levels.js');
-const { buildField, createRun, fenceCells, indexOf, step, validFence } = require('../src/simulation.js');
+const { stage } = require('../src/levels.js');
+const { advance, radius, segment, startCrowd, validObject } = require('../src/simulation.js');
 
-const placement = { x: 16, y: 9 };
+const pillar = (x, y) => ({ type: 'pillar', x, y, angle: 0 });
 
-function play(fence) {
-  const run = createRun(plaza, fence);
-  while (run.tick < run.limit) step(run);
-  return run;
+function play(objects = []) {
+  const run = startCrowd(stage, objects);
+  while (run.finished === null && run.ticks < 3600) advance(run);
+  return { deadline: run.atDeadline, elapsed: run.finished };
 }
 
-test('the same seed and layout reproduce arrivals and heatmap', () => {
-  const a = play(null);
-  const b = play(null);
-  assert.equal(a.arrived, b.arrived);
-  assert.deepEqual(a.exits, b.exits);
-  assert.deepEqual(a.density, b.density);
-  assert.equal(a.exits[1].arrived, 0);
+test('a pillar can improve flow, while putting one at the mouth reduces it', () => {
+  const baseline = play();
+  const improved = play([pillar(365, 64)]);
+  const congested = play([pillar(380, 48)]);
+  assert.ok(baseline.deadline < 100 && baseline.elapsed !== null);
+  assert.equal(improved.deadline, 100);
+  assert.ok(improved.elapsed < baseline.elapsed);
+  assert.ok(congested.deadline < baseline.deadline);
+  assert.deepEqual(play([pillar(365, 64)]), improved);
 });
 
-test('the divider placement splits both exits and reaches the target', () => {
-  const baseline = play(null);
-  const adjusted = play(placement);
-  assert.ok(validFence(plaza, placement));
-  assert.ok(baseline.arrived < plaza.target);
-  assert.ok(adjusted.arrived >= plaza.target);
-  assert.ok(adjusted.exits.every(exit => exit.arrived > 0));
-});
-
-test('walls, the fence and already occupied cells stay impassable', () => {
-  const run = createRun(plaza, placement);
-  const barrier = new Set(fenceCells(plaza, placement));
-  while (run.tick < run.limit) {
-    step(run);
-    const occupied = run.people.map(person => person.cell);
-    assert.equal(new Set(occupied).size, occupied.length);
-    for (const person of run.people) {
-      assert.ok(!plaza.walls[person.cell] && !barrier.has(person.cell));
-      assert.ok([0, 1, plaza.width].includes(Math.abs(person.cell - person.previous)));
+test('pedestrians advance continuously and only leave through the doorway', () => {
+  const run = startCrowd(stage);
+  const before = { ...run.people[0] };
+  advance(run);
+  assert.ok(run.people[0].y < before.y && before.y - run.people[0].y < 1);
+  while (run.ticks < 1800) {
+    const previous = run.people;
+    advance(run);
+    for (const person of previous) {
+      if (person.y <= stage.wall - radius) {
+        assert.ok(person.x >= stage.door.left + radius && person.x <= stage.door.right - radius);
+      }
     }
-    const spawned = run.queues.reduce((count, queue) => count + queue.spawned, 0);
-    assert.equal(run.arrived + occupied.length, spawned);
-    assert.equal(run.arrived, run.exits[0].arrived + run.exits[1].arrived);
   }
-  const arrivals = run.arrived;
-  step(run);
-  assert.equal(run.arrived, arrivals);
-  assert.equal(run.tick, run.limit);
+  assert.equal(run.count + run.people.length, 100);
 });
 
-test('fences cannot cover walls or cut off an entrance from all exits', () => {
-  assert.equal(validFence(plaza, { x: 15, y: 9 }), false);
-  assert.equal(validFence(plaza, { x: 2, y: 4 }), false);
-  const isolated = { ...plaza, exits: [plaza.exits[0]] };
-  const { distance } = buildField(isolated, placement);
-  const lower = isolated.entrances[1];
-  assert.equal(distance[indexOf(isolated, lower.x, lower.y)], -1);
-  assert.equal(validFence(isolated, placement), false);
+test('rotated walls affect shape and invalid placements are rejected', () => {
+  const wall = { type: 'wall', x: 301.5, y: 110.2, angle: Math.PI / 2 };
+  assert.ok(validObject(stage, wall, []));
+  const line = segment(wall);
+  assert.equal(line.ax, line.bx);
+  assert.ok(line.ay < line.by);
+  assert.equal(validObject(stage, pillar(301.5, 134), [wall]), false);
+  assert.equal(validObject(stage, pillar(380, 290), []), false);
+  assert.equal(validObject(stage, { ...wall, y: 42 }, []), false);
 });
