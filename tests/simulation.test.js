@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { stage, slopeStage } = require('../src/levels.js');
-const { advance, radius, segment, startCrowd, terrainHeight, validObject } = require('../src/simulation.js');
+const { stage, corridorStage } = require('../src/levels.js');
+const { advance, radius, segment, startCrowd, validObject } = require('../src/simulation.js');
 
 const pillar = (x, y) => ({ type: 'pillar', x, y, angle: 0 });
 
@@ -52,24 +52,37 @@ test('pedestrians get around a structure that traps them against the upper wall'
   }
 });
 
-test('each empty layout clears its own target, and uphill terrain affects travel time', () => {
-  const flat = play([], stage);
-  const slope = play([], slopeStage);
-  assert.equal(slope.deadline, stage.people);
-  assert.ok(slope.elapsed > flat.elapsed);
-  assert.ok(slopeStage.seconds >= slope.elapsed * 1.15);
-  assert.ok(stage.seconds >= flat.elapsed * 1.15);
-  const { left, right, near, far, height } = slopeStage.terrain;
-  assert.equal(terrainHeight(slopeStage, left, (near + far) / 2), 0);
-  assert.equal(terrainHeight(slopeStage, (left + right) / 2, (near + far) / 2), height);
+test('corridor groups cross in opposite directions and each clears at its own exit', () => {
+  const level = corridorStage;
+  const run = startCrowd(level);
+  assert.equal(run.people.filter(person => person.direction === 1).length, 50);
+  assert.equal(run.people.filter(person => person.direction === -1).length, 50);
+  while (run.finished === null && run.ticks < 3600) {
+    const previous = run.people;
+    advance(run);
+    const remaining = new Set(run.people);
+    for (const person of previous) {
+      assert.ok(person.y >= level.corridor.top + radius && person.y <= level.corridor.bottom - radius);
+      if (!remaining.has(person)) {
+        assert.ok(person.direction > 0 ? person.x >= level.width - level.wall + radius : person.x <= level.wall - radius);
+      }
+    }
+  }
+  assert.equal(run.rightbound, 50);
+  assert.equal(run.leftbound, 50);
+  assert.equal(run.atDeadline, 100);
+  assert.ok(level.seconds >= run.finished * 1.15);
 });
 
-test('the rounded splitter uses a wider collision area than a divider', () => {
-  const island = { type: 'island', x: 390, y: 125, angle: Math.PI / 2 };
-  assert.ok(validObject(stage, island, []));
-  assert.equal(validObject(stage, pillar(426, 125), [island]), false);
-  assert.equal(validObject(stage, pillar(426, 125), [{ ...island, type: 'wall' }]), true);
-  assert.ok(play([island], slopeStage).elapsed < play([], slopeStage).elapsed);
+test('a central divider improves the corridor and cannot be placed in spawn or beyond walls', () => {
+  const divider = { type: 'wall', x: 380, y: 230, angle: 0, length: 146 };
+  const base = play([], corridorStage);
+  const improved = play([divider], corridorStage);
+  assert.ok(validObject(corridorStage, divider, []));
+  assert.equal(validObject(corridorStage, { ...divider, x: 180 }, []), false);
+  assert.equal(validObject(corridorStage, { ...divider, y: 320 }, []), false);
+  assert.equal(improved.deadline, 100);
+  assert.ok(improved.elapsed > 0 && improved.elapsed < base.elapsed);
 });
 
 test('rotated walls affect shape and invalid placements are rejected', () => {

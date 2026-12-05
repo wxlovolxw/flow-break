@@ -1,7 +1,7 @@
 const dt = 1 / 60;
 const radius = 6;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 }, island: { half: 41, radius: 18 } };
+const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 } };
 const wallLength = { min: 30, max: 150 };
 
 function segment(object) {
@@ -20,21 +20,18 @@ function nearest(x, y, line) {
   return { x: line.ax + t * dx, y: line.ay + t * dy };
 }
 
-function terrainHeight(level, x, y) {
-  const terrain = level.terrain;
-  if (!terrain) return 0;
-  const cross = Math.min((x - terrain.left) / 49, (terrain.right - x) / 49);
-  const forward = Math.min(y - terrain.near, terrain.far - y) * 2 / (terrain.far - terrain.near);
-  return Math.max(0, Math.min(1, cross, forward)) * terrain.height;
-}
-
 function validObject(level, object, others) {
   if (object.type === 'wall' && object.length !== undefined &&
       (!Number.isFinite(object.length) || object.length < wallLength.min || object.length > wallLength.max)) return false;
   const line = segment(object);
   const pad = line.radius + 2;
-  if (Math.min(line.ax, line.bx) - pad < level.wall || Math.max(line.ax, line.bx) + pad > level.width - level.wall ||
-      Math.min(line.ay, line.by) - pad < level.wall + 2 || Math.max(line.ay, line.by) + pad > level.buildBottom) return false;
+  const corridor = level.corridor;
+  const left = corridor?.buildLeft ?? level.wall;
+  const right = corridor?.buildRight ?? (level.width - level.wall);
+  const top = corridor ? corridor.top + 2 : level.wall + 2;
+  const bottom = corridor ? corridor.bottom - 2 : level.buildBottom;
+  if (Math.min(line.ax, line.bx) - pad < left || Math.max(line.ax, line.bx) + pad > right ||
+      Math.min(line.ay, line.by) - pad < top || Math.max(line.ay, line.by) + pad > bottom) return false;
   for (const other of others) {
     // Sample each axis at intervals smaller than either structure's thickness.
     const obstacle = segment(other);
@@ -61,7 +58,16 @@ function startCrowd(level, objects = []) {
     vx: 0, vy: 0, speed: 68 + random() * 38,
     space: 12 + random() * 8, preference: random() * 2 - 1, pressure: 0, blockedFor: 0,
   }));
-  return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, lastExitTick: 0, atDeadline: null, finished: null };
+  if (level.corridor) {
+    for (const person of people) {
+      const offset = Math.floor(person.id / 2);
+      person.direction = person.id % 2 ? -1 : 1;
+      const entranceX = 82 + Math.floor(offset / 7) * 17 + (person.x % 4);
+      person.x = person.direction > 0 ? entranceX : level.width - entranceX;
+      person.y = level.corridor.top + 20 + offset % 7 * 22 + person.y % 3;
+    }
+  }
+  return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, rightbound: 0, leftbound: 0, lastExitTick: 0, atDeadline: null, finished: null };
 }
 
 function constrain(person, run) {
@@ -76,6 +82,10 @@ function constrain(person, run) {
       person.x = foot.x + (distance ? dx / distance : Math.sign(person.preference)) * clearance;
       person.y = foot.y + (distance ? dy / distance : 0) * clearance;
     }
+  }
+  if (level.corridor) {
+    person.y = clamp(person.y, level.corridor.top + radius, level.corridor.bottom - radius);
+    return;
   }
   person.x = clamp(person.x, level.wall + radius, level.width - level.wall - radius);
   person.y = Math.min(person.y, level.height - level.wall - radius);
@@ -166,10 +176,10 @@ function advance(run) {
   if (run.finished !== null || run.ticks >= 3600) return;
   run.ticks++;
   const { people, level } = run;
-  const center = (level.door.left + level.door.right) / 2;
+  const center = level.door ? (level.door.left + level.door.right) / 2 : 0;
   for (const person of people) {
     const exitX = center + person.preference * 10;
-    if (run.obstacles.length && run.ticks % 84 === person.id % 84) {
+    if (!level.corridor && run.obstacles.length && run.ticks % 84 === person.id % 84) {
       const mouth = { x: exitX, y: level.wall + radius };
       const moved = person.lastPosition ? Math.hypot(person.x - person.lastPosition.x, person.y - person.lastPosition.y) : Infinity;
       const stalled = person.pressure < .26 || run.ticks - run.lastExitTick > 168;
@@ -188,7 +198,9 @@ function advance(run) {
       if (gap < 3 || (second.y >= level.wall + radius && gap < 14 && clearPath(person, second, run))) person.route.shift();
     }
     const inDoor = person.y < level.wall + radius;
-    const target = inDoor ? { x: person.x, y: -14 } : person.route?.[0] ?? { x: exitX, y: -14 };
+    const target = level.corridor
+      ? { x: person.x + person.direction * 140, y: (level.corridor.top + level.corridor.bottom) / 2 + 14 * person.direction + 42 * person.preference }
+      : inDoor ? { x: person.x, y: -14 } : person.route?.[0] ?? { x: exitX, y: -14 };
     const dx = target.x - person.x;
     const dy = target.y - person.y;
     const distance = Math.hypot(dx, dy) || 1;
@@ -206,9 +218,25 @@ function advance(run) {
       pressure += weight;
       ax += ox / separation * weight * 1.28;
       ay += oy / separation * weight * .8;
+      if (level.corridor && person.direction !== other.direction && ox * person.direction < 0) {
+        ay += person.direction * weight * 2.4;
+      }
     }
     for (const obstacle of run.obstacles) {
       if (person.route) break;
+      if (level.corridor) {
+        const ahead = person.x + person.direction * 15;
+        const foot = nearest(ahead, person.y, obstacle);
+        const ox = person.x - foot.x;
+        const oy = person.y - foot.y;
+        const separation = Math.hypot(ox, oy);
+        const range = obstacle.radius + 30;
+        if (separation < range && ox * person.direction < 0) {
+          const weight = (range - separation) / range;
+          ay += (Math.abs(oy) > 1 ? Math.sign(oy) : person.direction) * weight * 3.9;
+        }
+        continue;
+      }
       const foot = nearest(person.x, person.y - 12, obstacle);
       const ox = person.x - foot.x;
       const oy = person.y - foot.y;
@@ -222,11 +250,7 @@ function advance(run) {
     }
     person.pressure += (pressure - person.pressure) * .06;
     const norm = Math.max(1, Math.hypot(ax, ay));
-    const uphill = level.terrain
-      ? Math.max(0, terrainHeight(level, person.x + ax / norm * 8, person.y + ay / norm * 8) -
-          terrainHeight(level, person.x, person.y)) / 8
-      : 0;
-    const speed = person.speed / ((1 + person.pressure * person.pressure * 7) * (1 + uphill * 1.9));
+    const speed = person.speed / (1 + person.pressure * person.pressure * 7);
     person.vx += (ax / norm * speed - person.vx) * .13;
     person.vy += (ay / norm * speed - person.vy) * .13;
   }
@@ -262,7 +286,13 @@ function advance(run) {
     person.blockedFor = person.pressure > .5 && dx * dx + dy * dy < .28 ** 2
       ? Math.min(3, person.blockedFor + dt) : Math.max(0, person.blockedFor - dt * 4);
   }
-  run.people = people.filter(person => person.y > level.wall - radius);
+  if (level.corridor) {
+    run.people = people.filter(person => {
+      if (person.direction > 0 && person.x >= level.width - level.wall + radius) { run.rightbound++; return false; }
+      if (person.direction < 0 && person.x <= level.wall - radius) { run.leftbound++; return false; }
+      return true;
+    });
+  } else run.people = people.filter(person => person.y > level.wall - radius);
   if (run.people.length !== people.length) run.lastExitTick = run.ticks;
   run.count = level.people - run.people.length;
   if (run.ticks === level.seconds * 60) run.atDeadline = run.count;
@@ -272,4 +302,4 @@ function advance(run) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { advance, dt, geometry, radius, segment, startCrowd, terrainHeight, validObject };
+if (typeof module !== 'undefined') module.exports = { advance, dt, geometry, radius, segment, startCrowd, validObject };

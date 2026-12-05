@@ -4,10 +4,10 @@ const stage = {
   people: 100, seconds: 40, limit: 3, seed: 731,
 };
 
-const slopeStage = {
-  ...stage,
-  seconds: 45,
-  terrain: { left: 245, right: 530, near: 95, far: 247, height: 32 },
+const corridorStage = {
+  width: 760, height: 460, wall: 24,
+  corridor: { top: 142, bottom: 318, buildLeft: 222, buildRight: 538 },
+  people: 100, seconds: 30, limit: 3, seed: 912,
 };
 
-if (typeof module !== 'undefined') module.exports = { stage, slopeStage };
+if (typeof module !== 'undefined') module.exports = { stage, corridorStage };

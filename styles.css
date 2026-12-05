@@ -75,6 +75,8 @@ canvas { touch-action: none; }
 .view-bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .terrain-bar { align-items: center; }
 .terrain-bar span { padding-inline: 3px; font-size: 13px; color: var(--muted); }
+.dot.leftbound { background: #ee9b85; }
+.direction-counts { margin-top: 7px; font-size: 12px; }
 .map-frame { position: relative; }
 .map-frame canvas.observing { cursor: grab; }
 .map-frame canvas.observing:active { cursor: grabbing; }
