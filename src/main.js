@@ -36,7 +36,10 @@
 
   const editing = () => !observing && (phase === 'ready' || phase === 'done');
   const structureTypes = Object.keys(geometry);
-  const canRotate = type => type === 'wall';
+  const canRotate = type => type === 'wall' || type === 'arrow';
+  const arrowLimit = 4;
+  const arrowCount = () => layouts.filter(object => object.type === 'arrow').length;
+  const canPlace = type => editing() && (type === 'arrow' ? arrowCount() < arrowLimit : layouts.length - arrowCount() < level.limit);
   const seconds = value => `${value.toFixed(1)}초`;
   const pretty = result => result ? `${result.deadline}명 · ${result.finish === null ? '미완료' : seconds(result.finish)}` : '—';
   const shownAngle = () => Number(ui.angle.value) * Math.PI / 180;
@@ -52,13 +55,13 @@
     ui.reset.disabled = phase !== 'running' && phase !== 'paused';
     ui.remove.disabled = !editing() || selected === null;
     ui.undo.disabled = !editing() || history.length === 0;
-    const canPlace = editing() && layouts.length < level.limit;
     for (const type of structureTypes) {
-      ui[type].disabled = !canPlace;
+      ui[type].disabled = !canPlace(type);
       ui[type].setAttribute('aria-pressed', String(tool === type));
     }
     ui.angle.disabled = !editing() || !(canRotate(tool) || canRotate(selected?.type));
     ui['turn-left'].disabled = ui['turn-right'].disabled = ui.angle.disabled;
+    ui['flip-arrow'].disabled = !editing() || (tool !== 'arrow' && selected?.type !== 'arrow');
     ui['plan-view'].setAttribute('aria-pressed', String(!observing));
     ui['observation-view'].setAttribute('aria-pressed', String(observing));
     ui['camera-exit'].setAttribute('aria-pressed', String(camera.focus));
@@ -83,7 +86,7 @@
     ui['exit-stage'].disabled = ui['corridor-stage'].disabled = phase === 'running' || phase === 'paused';
     ui['leftbound-legend'].hidden = ui['direction-counts'].hidden = !corridor;
     if (corridor) ui['direction-counts'].textContent = `오른쪽 출구 ${round.rightbound} / 50 · 왼쪽 출구 ${round.leftbound} / 50`;
-    ui.pieces.textContent = `${layouts.length} / ${level.limit}개`;
+    ui.pieces.textContent = `구조물 ${layouts.length - arrowCount()} / ${level.limit} · 스티커 ${arrowCount()} / ${arrowLimit}`;
     ui['heat-key'].hidden = !ui.heat.checked;
     ui.baseline.textContent = pendingBaselines.has(level) && !baseline ? '계산 중' : pretty(baseline);
     ui.result.textContent = pretty(latest);
@@ -105,7 +108,16 @@
     ctx.fillStyle = color;
     ctx.lineWidth = line.radius * 2;
     ctx.lineCap = 'round';
-    if (object.type === 'pillar') {
+    if (object.type === 'arrow') {
+      arrowPoints(object).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      ctx.closePath();
+      ctx.fill();
+      if (object === selected) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#f4ffe0';
+        ctx.stroke();
+      }
+    } else if (object.type === 'pillar') {
       ctx.arc(object.x, object.y, line.radius, 0, Math.PI * 2);
       ctx.fill();
     } else {
@@ -173,7 +185,7 @@
         ctx.lineTo(line.bx, line.by);
         ctx.stroke();
       }
-      drawObject(object, object === selected ? '#ffd49e' : '#edae60');
+      drawObject(object, object.type === 'arrow' ? '#b8df87' : object === selected ? '#ffd49e' : '#edae60');
       if (object === selected && object.type === 'wall') {
         const line = segment(object);
         for (const [x, y] of [[line.ax, line.ay], [line.bx, line.by]]) {
@@ -189,7 +201,8 @@
     }
     if (editing() && (drag || (tool && pointer))) {
       const candidate = drag ? drag.candidate : { ...pointer, type: tool, angle: shownAngle() };
-      drawObject(candidate, allowed(candidate, drag?.object) ? '#ffce91b8' : '#f07b76c0');
+      drawObject(candidate, allowed(candidate, drag?.object)
+        ? (candidate.type === 'arrow' ? '#b8df87b8' : '#ffce91b8') : '#f07b76c0');
     }
     if (ui.heat.checked) {
       for (const person of round.people) {
@@ -300,7 +313,7 @@
   }
 
   function place(position) {
-    if (!editing() || !tool || layouts.length >= level.limit) return;
+    if (!tool || !canPlace(tool)) return;
     const object = { ...position, type: tool, angle: shownAngle() };
     if (!allowed(object)) {
       message = '벽, 다른 구조물, 출발 구역과 겹치지 않는 곳을 골라보세요.';
@@ -311,13 +324,13 @@
     layouts.push(object);
     selected = object;
     tool = null;
-    ready('구조물을 배치했어요. 드래그해 옮기거나 실행할 수 있어요.');
+    ready(object.type === 'arrow' ? '스티커를 붙였어요. 방향을 뒤집거나 실행해 보세요.' : '구조물을 배치했어요. 드래그해 옮기거나 실행할 수 있어요.');
   }
 
   function selectTool(type) {
     selected = null;
     tool = type;
-    if (canRotate(tool)) ui.angle.value = 0;
+    if (canRotate(tool)) ui.angle.value = tool === 'arrow' && !level.corridor ? -90 : 0;
     message = tool ? '빈 곳에 놓으세요. 기존 구조물을 누르면 선택돼요.' : '구조물을 선택하거나 다시 실행하세요.';
   }
 
@@ -325,12 +338,12 @@
     const button = ui[type];
     button.addEventListener('click', event => {
       if (suppressClick === button && event.detail > 0) { suppressClick = null; return; }
-      if (!editing() || layouts.length >= level.limit) return;
+      if (!canPlace(type)) return;
       selectTool(tool === type ? null : type);
       refresh();
     });
     button.addEventListener('pointerdown', event => {
-      if (!editing() || event.button !== 0 || event.isPrimary === false || layouts.length >= level.limit) return;
+      if (!canPlace(type) || event.button !== 0 || event.isPrimary === false) return;
       suppressClick = null;
       trayDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
       button.setPointerCapture(event.pointerId);
@@ -502,10 +515,10 @@
   }
   ui.angle.addEventListener('input', previewRotation);
   ui.angle.addEventListener('change', finishRotation);
-  for (const [id, direction] of [['turn-left', -1], ['turn-right', 1], ['near-turn-left', -1], ['near-turn-right', 1]]) {
+  for (const [id, delta] of [['turn-left', -15], ['turn-right', 15], ['near-turn-left', -15], ['near-turn-right', 15], ['flip-arrow', 180]]) {
     ui[id].addEventListener('click', () => {
       if (ui.angle.disabled) return;
-      const next = Number(ui.angle.value) + direction * 15;
+      const next = Number(ui.angle.value) + delta;
       ui.angle.value = String(next > 180 ? next - 360 : next < -180 ? next + 360 : next);
       previewRotation();
       finishRotation();

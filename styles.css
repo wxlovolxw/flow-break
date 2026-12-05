@@ -73,8 +73,10 @@ canvas { touch-action: none; }
 .camera-tools[hidden], .wall-tools[hidden] { display: none; }
 .view-bar button { min-height: 34px; }
 .view-bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.terrain-bar { align-items: center; }
-.terrain-bar span { padding-inline: 3px; font-size: 13px; color: var(--muted); }
+.stage-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
+.stage-picker strong { color: var(--muted); font-size: 13px; }
+.stage-picker button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.dot.arrow-key { background: #b8df87; }
 .dot.leftbound { background: #ee9b85; }
 .direction-counts { margin-top: 7px; font-size: 12px; }
 .map-frame { position: relative; }

@@ -72,6 +72,9 @@ function drawObservation(ctx, run, layouts, camera, heat) {
   }
 
   const render = [];
+  for (const object of layouts) {
+    if (object.type === 'arrow') polygon(arrowPoints(object).map(([x, y]) => project(x, y, .3)), '#b8df87');
+  }
   const boundary = corridor ? [[wall, top, width - wall, top], [wall, bottom, width - wall, bottom]] : [
     [wall, wall, door.left, wall], [door.right, wall, width - wall, wall],
     [wall, wall, wall, height - wall], [width - wall, wall, width - wall, height - wall],
@@ -86,6 +89,7 @@ function drawObservation(ctx, run, layouts, camera, heat) {
     }
   }
   for (const object of layouts) {
+    if (object.type === 'arrow') continue;
     const shape = segment(object);
     render.push({ depth: depth(object.x, object.y), paint: () => {
       if (object.type === 'wall') {

@@ -1,7 +1,7 @@
 const dt = 1 / 60;
 const radius = 6;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 } };
+const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 }, arrow: { half: 17, radius: 8 } };
 const wallLength = { min: 30, max: 150 };
 
 function segment(object) {
@@ -18,6 +18,13 @@ function nearest(x, y, line) {
   const lengthSquared = dx * dx + dy * dy;
   const t = lengthSquared ? clamp(((x - line.ax) * dx + (y - line.ay) * dy) / lengthSquared, 0, 1) : 0;
   return { x: line.ax + t * dx, y: line.ay + t * dy };
+}
+
+function arrowPoints(object) {
+  const cosine = Math.cos(object.angle);
+  const sine = Math.sin(object.angle);
+  return [[-17, -3], [3, -3], [3, -9], [18, 0], [3, 9], [3, 3], [-17, 3]]
+    .map(([x, y]) => [object.x + cosine * x - sine * y, object.y + sine * x + cosine * y]);
 }
 
 function validObject(level, object, others) {
@@ -67,7 +74,13 @@ function startCrowd(level, objects = []) {
       person.y = level.corridor.top + 20 + offset % 7 * 22 + person.y % 3;
     }
   }
-  return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, rightbound: 0, leftbound: 0, lastExitTick: 0, atDeadline: null, finished: null };
+  return {
+    level, people, obstacles: objects.filter(object => object.type !== 'arrow').map(segment),
+    signs: objects.filter(object => object.type === 'arrow').map(object => ({
+      x: object.x, y: object.y, dx: Math.cos(object.angle), dy: Math.sin(object.angle),
+    })),
+    ticks: 0, count: 0, rightbound: 0, leftbound: 0, lastExitTick: 0, atDeadline: null, finished: null,
+  };
 }
 
 function constrain(person, run) {
@@ -206,6 +219,28 @@ function advance(run) {
     const distance = Math.hypot(dx, dy) || 1;
     let ax = dx / distance;
     let ay = dy / distance;
+    if (!person.route && !inDoor && run.signs.length) {
+      let best;
+      let weight = 0;
+      for (const sign of run.signs) {
+        const alignment = ax * sign.dx + ay * sign.dy;
+        if (alignment < .65) continue;
+        const sx = sign.x - person.x;
+        const sy = sign.y - person.y;
+        const ahead = sx * sign.dx + sy * sign.dy;
+        const closeness = 1 - Math.hypot(sx, sy) / 125;
+        if (ahead >= -44 && closeness > weight) {
+          best = sign;
+          weight = closeness;
+        }
+      }
+      if (best) {
+        const offset = ((best.x - person.x) * -best.dy + (best.y - person.y) * best.dx);
+        const correction = clamp(offset / 32, -1, 1) * weight * 1.8 / (1 + person.pressure * 2);
+        ax += best.dx * weight * .27 - best.dy * correction;
+        ay += best.dy * weight * .27 + best.dx * correction;
+      }
+    }
     let pressure = 0;
     for (const other of people) {
       if (other === person) continue;
@@ -302,4 +337,4 @@ function advance(run) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { advance, dt, geometry, radius, segment, startCrowd, validObject };
+if (typeof module !== 'undefined') module.exports = { advance, arrowPoints, dt, geometry, radius, segment, startCrowd, validObject };

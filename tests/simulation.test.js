@@ -85,6 +85,29 @@ test('a central divider improves the corridor and cannot be placed in spawn or b
   assert.ok(improved.elapsed > 0 && improved.elapsed < base.elapsed);
 });
 
+test('floor arrows guide only matching traffic and do not become collision obstacles', () => {
+  const guide = { type: 'arrow', x: 300, y: 255, angle: 0 };
+  function stepWith(arrow) {
+    const run = startCrowd(corridorStage, arrow ? [arrow] : []);
+    run.people = run.people.filter(person => person.direction === 1).slice(0, 1);
+    Object.assign(run.people[0], { x: 270, y: 230 });
+    assert.equal(run.obstacles.length, 0);
+    advance(run);
+    return run.people[0].vy;
+  }
+  assert.equal(stepWith({ ...guide, angle: Math.PI }), stepWith());
+  assert.ok(stepWith(guide) > stepWith());
+
+  const stickers = [
+    { ...guide, x: 280, y: 262 }, { ...guide, x: 420, y: 262 },
+    { ...guide, x: 480, y: 198, angle: Math.PI }, { ...guide, x: 340, y: 198, angle: Math.PI },
+  ];
+  stickers.forEach((arrow, i) => assert.ok(validObject(corridorStage, arrow, stickers.slice(0, i))));
+  const guided = play(stickers, corridorStage);
+  assert.equal(guided.deadline, 100);
+  assert.ok(guided.elapsed > 0 && guided.elapsed < play([], corridorStage).elapsed);
+});
+
 test('rotated walls affect shape and invalid placements are rejected', () => {
   const wall = { type: 'wall', x: 301.5, y: 110.2, angle: Math.PI / 2 };
   assert.ok(validObject(stage, wall, []));
