@@ -7,6 +7,7 @@
   const labels = { ready: '실행', running: '일시정지', paused: '계속 실행', done: '다시 실행' };
   let phase = 'ready';
   let baseline = null;
+  let baselinePending = false;
   let latest = null;
   let round = startCrowd(stage);
   let tool = null;
@@ -17,12 +18,12 @@
   let suppressClick = null;
   let beforeRotation = null;
   let cursor = { x: 360, y: 105 };
-  let message = '기본 배치를 실행해 출구 앞에서 사람이 어떻게 모이는지 보세요.';
+  let message = '구조물을 바로 놓거나, 빈 지도에서 실행해 보세요.';
   let raf;
   let previous;
   let accumulator = 0;
 
-  const editing = () => baseline !== null && (phase === 'ready' || phase === 'done');
+  const editing = () => phase === 'ready' || phase === 'done';
   const seconds = value => `${value.toFixed(1)}초`;
   const pretty = result => result ? `${result.deadline}명 · ${result.finish === null ? '미완료' : seconds(result.finish)}` : '—';
   const shownAngle = () => Number(ui.angle.value) * Math.PI / 180;
@@ -32,20 +33,21 @@
     ui.time.classList.toggle('overtime', round.ticks * dt > stage.seconds);
     ui.arrivals.textContent = `${round.count}명`;
     ui.progress.value = round.count;
-    ui.run.textContent = phase === 'ready' && baseline === null ? '기본 배치 실행' : labels[phase];
+    ui.run.textContent = labels[phase];
     ui.reset.disabled = phase !== 'running' && phase !== 'paused';
     ui.remove.disabled = !editing() || selected === null;
     ui.undo.disabled = !editing() || history.length === 0;
     ui.pillar.disabled = ui.wall.disabled = !editing() || layouts.length >= stage.limit;
     ui.angle.disabled = !editing() || !(tool === 'wall' || selected?.type === 'wall');
+    ui['turn-left'].disabled = ui['turn-right'].disabled = ui.angle.disabled;
     ui.degrees.textContent = `${ui.angle.value}°`;
     for (const type of ['pillar', 'wall']) ui[type].setAttribute('aria-pressed', String(tool === type));
     ui.pieces.textContent = `${layouts.length} / ${stage.limit}개`;
     ui['heat-key'].hidden = !ui.heat.checked;
-    ui.baseline.textContent = pretty(baseline);
+    ui.baseline.textContent = baselinePending && !baseline ? '계산 중' : pretty(baseline);
     ui.result.textContent = pretty(latest);
     if (ui.status.textContent !== message) ui.status.textContent = message;
-    if (latest) {
+    if (latest && baseline) {
       let change = ` · ${latest.deadline - baseline.deadline >= 0 ? '+' : ''}${latest.deadline - baseline.deadline}명`;
       if (latest.finish !== null && baseline.finish !== null) {
         const difference = baseline.finish - latest.finish;
@@ -123,16 +125,35 @@
 
   function refresh() { sync(); draw(); }
 
+  const complete = run => run.finished !== null || run.ticks >= 3600;
+  const resultOf = run => ({ finish: run.finished, deadline: run.atDeadline ?? run.count });
+
+  function calculateBaseline() {
+    if (baseline || baselinePending) return;
+    baselinePending = true;
+    const reference = startCrowd(stage);
+    function stepReference() {
+      if (baseline) { baselinePending = false; return; }
+      const until = performance.now() + 6;
+      do { advance(reference); } while (!complete(reference) && performance.now() < until);
+      if (!complete(reference)) { requestAnimationFrame(stepReference); return; }
+      baseline = resultOf(reference);
+      baselinePending = false;
+      sync();
+    }
+    requestAnimationFrame(stepReference);
+  }
+
   function frame(now) {
     if (phase !== 'running') return;
     accumulator += previous === undefined ? 0 : Math.min((now - previous) / 1000, .18);
     previous = now;
-    while (accumulator >= dt && round.finished === null && round.ticks < 3600) {
+    while (accumulator >= dt && !complete(round)) {
       accumulator -= dt;
       advance(round);
     }
-    if (round.finished !== null || round.ticks >= 3600) {
-      const result = { finish: round.finished, deadline: round.atDeadline ?? round.count };
+    if (complete(round)) {
+      const result = resultOf(round);
       phase = 'done';
       if (layouts.length) latest = result;
       else baseline = result;
@@ -296,7 +317,7 @@
     draw();
   });
 
-  ui.angle.addEventListener('input', () => {
+  function previewRotation() {
     const angle = shownAngle();
     if (editing() && selected?.type === 'wall') {
       if (allowed({ ...selected, angle }, selected)) {
@@ -309,12 +330,23 @@
       message = '다른 구조물이나 벽과 겹치는 각도예요.';
     }
     refresh();
-  });
-  ui.angle.addEventListener('change', () => {
+  }
+  function finishRotation() {
     if (beforeRotation) history.push(beforeRotation);
     beforeRotation = null;
     sync();
-  });
+  }
+  ui.angle.addEventListener('input', previewRotation);
+  ui.angle.addEventListener('change', finishRotation);
+  for (const [id, direction] of [['turn-left', -1], ['turn-right', 1]]) {
+    ui[id].addEventListener('click', () => {
+      if (ui.angle.disabled) return;
+      const next = Number(ui.angle.value) + direction * 15;
+      ui.angle.value = String(next > 180 ? next - 360 : next < -180 ? next + 360 : next);
+      previewRotation();
+      finishRotation();
+    });
+  }
   ui.run.addEventListener('click', () => {
     if (phase === 'running') {
       cancelAnimationFrame(raf);
@@ -323,7 +355,11 @@
       refresh();
       return;
     }
-    if (phase !== 'paused') { round = startCrowd(stage, layouts); accumulator = 0; }
+    if (phase !== 'paused') {
+      round = startCrowd(stage, layouts);
+      accumulator = 0;
+      if (layouts.length) calculateBaseline();
+    }
     drag = trayDrag = pointer = tool = selected = null;
     phase = 'running';
     previous = undefined;
