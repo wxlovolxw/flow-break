@@ -60,4 +60,10 @@ test('rotated walls affect shape and invalid placements are rejected', () => {
   assert.equal(validObject(stage, pillar(301.5, 134), [wall]), false);
   assert.equal(validObject(stage, pillar(380, 290), []), false);
   assert.equal(validObject(stage, { ...wall, y: 42 }, []), false);
+  const long = { ...wall, x: 300, y: 150, angle: 0, length: 126 };
+  const short = { ...long, length: 30 };
+  assert.equal(segment(long).bx - segment(long).ax, 126);
+  assert.equal(validObject(stage, pillar(370, 150), [long]), false);
+  assert.equal(validObject(stage, pillar(370, 150), [short]), true);
+  assert.equal(validObject(stage, { ...long, length: 151 }, []), false);
 });

@@ -17,13 +17,18 @@
   let trayDrag = null;
   let suppressClick = null;
   let beforeRotation = null;
+  const defaultCamera = { yaw: -.37, pitch: .7, zoom: 1, focus: false };
+  const camera = { ...defaultCamera };
+  let observing = false;
+  let orbit = null;
+  let playback = 1;
   let cursor = { x: 360, y: 105 };
   let message = '구조물을 바로 놓거나, 빈 지도에서 실행해 보세요.';
   let raf;
   let previous;
   let accumulator = 0;
 
-  const editing = () => phase === 'ready' || phase === 'done';
+  const editing = () => !observing && (phase === 'ready' || phase === 'done');
   const seconds = value => `${value.toFixed(1)}초`;
   const pretty = result => result ? `${result.deadline}명 · ${result.finish === null ? '미완료' : seconds(result.finish)}` : '—';
   const shownAngle = () => Number(ui.angle.value) * Math.PI / 180;
@@ -40,6 +45,24 @@
     ui.pillar.disabled = ui.wall.disabled = !editing() || layouts.length >= stage.limit;
     ui.angle.disabled = !editing() || !(tool === 'wall' || selected?.type === 'wall');
     ui['turn-left'].disabled = ui['turn-right'].disabled = ui.angle.disabled;
+    ui['plan-view'].setAttribute('aria-pressed', String(!observing));
+    ui['observation-view'].setAttribute('aria-pressed', String(observing));
+    ui['camera-exit'].setAttribute('aria-pressed', String(camera.focus));
+    ui['camera-tools'].hidden = !observing;
+    ui['speed-normal'].setAttribute('aria-pressed', String(playback === 1));
+    ui['speed-fast'].setAttribute('aria-pressed', String(playback === 2));
+    canvas.classList.toggle('observing', observing);
+    ui['wall-tools'].hidden = !editing() || selected?.type !== 'wall' || Boolean(drag);
+    if (!ui['wall-tools'].hidden) {
+      ui['wall-shorter'].disabled = wallSize(selected) <= wallLength.min;
+      ui['wall-longer'].disabled = wallSize(selected) >= wallLength.max;
+      const line = segment(selected);
+      const top = Math.min(line.ay, line.by);
+      const below = top < 110;
+      ui['wall-tools'].style.left = `${clamp(selected.x / stage.width * 100, 24, 76)}%`;
+      ui['wall-tools'].style.top = `${(below ? Math.max(line.ay, line.by) + 24 : top - 24) / stage.height * 100}%`;
+      ui['wall-tools'].classList.toggle('below', below);
+    }
     ui.degrees.textContent = `${ui.angle.value}°`;
     for (const type of ['pillar', 'wall']) ui[type].setAttribute('aria-pressed', String(tool === type));
     ui.pieces.textContent = `${layouts.length} / ${stage.limit}개`;
@@ -75,6 +98,7 @@
   }
 
   function draw() {
+    if (observing) { drawObservation(ctx, round, layouts, camera, ui.heat.checked); return; }
     const { width, height, wall, door, buildBottom } = stage;
     ctx.fillStyle = '#18232e';
     ctx.fillRect(0, 0, width, height);
@@ -100,7 +124,30 @@
     ctx.textAlign = 'center';
     ctx.fillText('출구', (door.left + door.right) / 2, 20);
     for (const object of layouts) {
-      if (object !== drag?.object) drawObject(object, object === selected ? '#ffd49e' : '#edae60');
+      if (object === drag?.object) continue;
+      if (object === selected && object.type === 'wall') {
+        const line = segment(object);
+        ctx.beginPath();
+        ctx.lineWidth = line.radius * 2 + 7;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#fff0cb';
+        ctx.moveTo(line.ax, line.ay);
+        ctx.lineTo(line.bx, line.by);
+        ctx.stroke();
+      }
+      drawObject(object, object === selected ? '#ffd49e' : '#edae60');
+      if (object === selected && object.type === 'wall') {
+        const line = segment(object);
+        for (const [x, y] of [[line.ax, line.ay], [line.bx, line.by]]) {
+          ctx.beginPath();
+          ctx.arc(x, y, 8, 0, Math.PI * 2);
+          ctx.fillStyle = '#f7faf1';
+          ctx.fill();
+          ctx.strokeStyle = '#374d58';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
     }
     if (editing() && (drag || (tool && pointer))) {
       const candidate = drag ? drag.candidate : { ...pointer, type: tool, angle: shownAngle() };
@@ -146,7 +193,7 @@
 
   function frame(now) {
     if (phase !== 'running') return;
-    accumulator += previous === undefined ? 0 : Math.min((now - previous) / 1000, .18);
+    accumulator += previous === undefined ? 0 : Math.min((now - previous) / 1000, .18) * playback;
     previous = now;
     while (accumulator >= dt && !complete(round)) {
       accumulator -= dt;
@@ -177,6 +224,33 @@
   }
 
   const snapshot = () => layouts.map(object => ({ ...object }));
+
+  function wallSize(object) {
+    return object.length ?? geometry.wall.half * 2;
+  }
+
+  function resizeFromEnd(object, end, position) {
+    const line = segment(object);
+    const anchor = end === 1 ? { x: line.ax, y: line.ay } : { x: line.bx, y: line.by };
+    const dx = Math.cos(object.angle) * end;
+    const dy = Math.sin(object.angle) * end;
+    const length = clamp((position.x - anchor.x) * dx + (position.y - anchor.y) * dy, wallLength.min, wallLength.max);
+    return { ...object, length, x: anchor.x + dx * length / 2, y: anchor.y + dy * length / 2 };
+  }
+
+  function updateWallSize(delta) {
+    if (!editing() || selected?.type !== 'wall') return;
+    const length = clamp(wallSize(selected) + delta, wallLength.min, wallLength.max);
+    if (length === wallSize(selected)) return;
+    if (!allowed({ ...selected, length }, selected)) {
+      message = '벽이나 다른 구조물과 겹치는 길이예요.';
+      refresh();
+      return;
+    }
+    history.push(snapshot());
+    selected.length = length;
+    ready('분리벽 길이를 바꿨어요.');
+  }
 
   function undo() {
     if (!editing() || !history.length) return;
@@ -258,12 +332,30 @@
   }
 
   canvas.addEventListener('pointerdown', event => {
-    if (!editing() || event.button !== 0 || event.isPrimary === false) return;
+    if (event.button !== 0 || event.isPrimary === false) return;
+    if (observing) {
+      orbit = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (!editing()) return;
     const position = mapPosition(event);
+    if (selected?.type === 'wall') {
+      const line = segment(selected);
+      const reach = 12 * stage.width / canvas.getBoundingClientRect().width;
+      const ends = [[line.ax, line.ay, -1], [line.bx, line.by, 1]];
+      const handle = ends.find(([x, y]) => Math.hypot(position.x - x, position.y - y) <= reach);
+      if (handle) {
+        drag = { id: event.pointerId, object: selected, candidate: { ...selected }, end: handle[2], start: position };
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
     const hit = layouts.find(object => {
       const line = segment(object);
       const foot = nearest(position.x, position.y, line);
-      return Math.hypot(position.x - foot.x, position.y - foot.y) <= line.radius + 5;
+      const touchPad = 12 * stage.width / canvas.getBoundingClientRect().width;
+      return Math.hypot(position.x - foot.x, position.y - foot.y) <= Math.max(line.radius + 5, touchPad);
     });
     if (tool && !hit) { place(position); return; }
     selected = hit ?? null;
@@ -276,32 +368,64 @@
     refresh();
   });
   canvas.addEventListener('pointermove', event => {
+    if (observing && orbit?.id === event.pointerId) {
+      camera.yaw += (event.clientX - orbit.x) * .012;
+      camera.pitch = clamp(camera.pitch + (event.clientY - orbit.y) * .008, .25, 1.16);
+      orbit.x = event.clientX;
+      orbit.y = event.clientY;
+      draw();
+      return;
+    }
     if (!editing() || (drag && drag.id !== event.pointerId)) return;
     pointer = mapPosition(event);
-    if (drag) drag.candidate = { ...drag.object, x: pointer.x + drag.offsetX, y: pointer.y + drag.offsetY };
+    if (drag?.end) {
+      const shape = segment(drag.object);
+      const x = drag.end === 1 ? shape.bx : shape.ax;
+      const y = drag.end === 1 ? shape.by : shape.ay;
+      drag.candidate = resizeFromEnd(drag.object, drag.end, {
+        x: x + pointer.x - drag.start.x, y: y + pointer.y - drag.start.y,
+      });
+    } else if (drag) {
+      drag.candidate = { ...drag.object, x: pointer.x + drag.offsetX, y: pointer.y + drag.offsetY };
+    }
     draw();
   });
   canvas.addEventListener('pointerleave', () => { pointer = null; if (editing()) draw(); });
   canvas.addEventListener('pointercancel', event => {
-    if (drag?.id !== event.pointerId) return;
+    if (orbit?.id === event.pointerId) orbit = null;
+    if (!drag || drag.id !== event.pointerId) return;
     drag = null;
     draw();
   });
   canvas.addEventListener('pointerup', event => {
-    if (drag?.id !== event.pointerId) return;
-    const { object, candidate } = drag;
+    if (orbit?.id === event.pointerId) orbit = null;
+    if (!drag || drag.id !== event.pointerId) return;
+    const { object, candidate, end } = drag;
     drag = null;
     if (allowed(candidate, object)) {
-      if (object.x === candidate.x && object.y === candidate.y) { refresh(); return; }
+      if (object.x === candidate.x && object.y === candidate.y && object.length === candidate.length) { refresh(); return; }
       history.push(snapshot());
       Object.assign(object, candidate);
-      ready('구조물을 옮겼어요. 다시 실행해 비교하세요.');
+      ready(end ? '분리벽 길이를 바꿨어요.' : '구조물을 옮겼어요. 다시 실행해 비교하세요.');
     } else {
       message = '그 위치에는 설치할 수 없어 원래 위치로 돌아왔어요.';
       refresh();
     }
   });
   canvas.addEventListener('keydown', event => {
+    if (observing) {
+      const controls = {
+        ArrowLeft: () => { camera.yaw -= .16; }, ArrowRight: () => { camera.yaw += .16; },
+        ArrowUp: () => { camera.pitch = clamp(camera.pitch + .1, .25, 1.16); },
+        ArrowDown: () => { camera.pitch = clamp(camera.pitch - .1, .25, 1.16); },
+        '+': () => zoomCamera(.16), '-': () => zoomCamera(-.16),
+      };
+      if (!Object.hasOwn(controls, event.key)) return;
+      event.preventDefault();
+      controls[event.key]();
+      draw();
+      return;
+    }
     if (!editing()) return;
     if (event.key === 'Escape') { selectTool(null); pointer = null; refresh(); return; }
     if (event.key === 'Delete') { event.preventDefault(); removeSelected(); return; }
@@ -338,7 +462,7 @@
   }
   ui.angle.addEventListener('input', previewRotation);
   ui.angle.addEventListener('change', finishRotation);
-  for (const [id, direction] of [['turn-left', -1], ['turn-right', 1]]) {
+  for (const [id, direction] of [['turn-left', -1], ['turn-right', 1], ['near-turn-left', -1], ['near-turn-right', 1]]) {
     ui[id].addEventListener('click', () => {
       if (ui.angle.disabled) return;
       const next = Number(ui.angle.value) + direction * 15;
@@ -347,6 +471,40 @@
       finishRotation();
     });
   }
+  function setView(next) {
+    observing = next;
+    drag = trayDrag = pointer = orbit = null;
+    canvas.setAttribute('aria-label', next
+      ? '사선 관찰 지도. 방향키로 회전하고 더하기와 빼기로 확대·축소합니다.'
+      : '이동과 설치 지도. 방향키로 위치를 바꾸고 Enter로 배치합니다.');
+    refresh();
+  }
+  function zoomCamera(delta) {
+    camera.zoom = clamp(camera.zoom + delta, .65, 2.5);
+    draw();
+  }
+  ui['plan-view'].addEventListener('click', () => setView(false));
+  ui['observation-view'].addEventListener('click', () => setView(true));
+  ui['camera-left'].addEventListener('click', () => { camera.yaw -= Math.PI / 4; draw(); });
+  ui['camera-right'].addEventListener('click', () => { camera.yaw += Math.PI / 4; draw(); });
+  ui['camera-less'].addEventListener('click', () => zoomCamera(-.2));
+  ui['camera-more'].addEventListener('click', () => zoomCamera(.2));
+  ui['camera-reset'].addEventListener('click', () => { Object.assign(camera, defaultCamera); refresh(); });
+  ui['camera-exit'].addEventListener('click', () => {
+    camera.focus = !camera.focus;
+    camera.zoom = camera.focus ? 1.65 : 1;
+    refresh();
+  });
+  canvas.addEventListener('wheel', event => {
+    if (!observing || !event.ctrlKey) return;
+    event.preventDefault();
+    zoomCamera(event.deltaY < 0 ? .14 : -.14);
+  }, { passive: false });
+  ui['wall-shorter'].addEventListener('click', () => updateWallSize(-16));
+  ui['wall-longer'].addEventListener('click', () => updateWallSize(16));
+  ui['speed-normal'].addEventListener('click', () => { playback = 1; sync(); });
+  ui['speed-fast'].addEventListener('click', () => { playback = 2; sync(); });
+
   ui.run.addEventListener('click', () => {
     if (phase === 'running') {
       cancelAnimationFrame(raf);
@@ -355,7 +513,8 @@
       refresh();
       return;
     }
-    if (phase !== 'paused') {
+    const restarting = phase !== 'paused';
+    if (restarting) {
       round = startCrowd(stage, layouts);
       accumulator = 0;
       if (layouts.length) calculateBaseline();
@@ -363,11 +522,11 @@
     drag = trayDrag = pointer = tool = selected = null;
     phase = 'running';
     previous = undefined;
-    message = '실행을 끝내거나 중단하면 구조물을 바꿀 수 있어요.';
-    refresh();
+    message = '지도를 끌어 시점을 돌리고, 출구 보기로 병목을 가까이 보세요.';
+    setView(restarting || observing);
     raf = requestAnimationFrame(frame);
   });
-  ui.reset.addEventListener('click', () => { cancelAnimationFrame(raf); ready('실행을 중단했어요.'); });
+  ui.reset.addEventListener('click', () => { cancelAnimationFrame(raf); setView(false); ready('실행을 중단했어요.'); });
   function removeSelected() {
     if (!editing() || !selected) return;
     history.push(snapshot());

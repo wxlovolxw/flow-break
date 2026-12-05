@@ -16,7 +16,27 @@
     <div class="workspace">
       <section class="board" aria-label="시뮬레이션 지도">
         <div class="board-top"><h2>이동 지도</h2><label class="switch"><input id="heat" type="checkbox"> 혼잡 표시</label></div>
-        <canvas id="map" width="760" height="460" tabindex="0" aria-label="이동과 설치 지도. 방향키로 위치를 바꾸고 Enter로 배치합니다."></canvas>
+        <div class="view-bar">
+          <button id="plan-view" type="button" aria-pressed="true">탑뷰</button>
+          <button id="observation-view" type="button" aria-pressed="false">사선 관찰</button>
+          <div id="camera-tools" class="camera-tools" hidden>
+            <button id="camera-left" type="button" aria-label="카메라 왼쪽으로 돌리기">↶</button>
+            <button id="camera-right" type="button" aria-label="카메라 오른쪽으로 돌리기">↷</button>
+            <button id="camera-less" type="button" aria-label="카메라 축소">−</button>
+            <button id="camera-more" type="button" aria-label="카메라 확대">+</button>
+            <button id="camera-exit" type="button" aria-pressed="false">출구 보기</button>
+            <button id="camera-reset" type="button">시점 초기화</button>
+          </div>
+        </div>
+        <div class="map-frame">
+          <canvas id="map" width="760" height="460" tabindex="0" aria-label="이동과 설치 지도. 방향키로 위치를 바꾸고 Enter로 배치합니다."></canvas>
+          <div id="wall-tools" class="wall-tools" hidden aria-label="선택한 분리벽 조절">
+            <button id="wall-shorter" type="button" aria-label="분리벽 짧게">짧게</button>
+            <button id="wall-longer" type="button" aria-label="분리벽 길게">길게</button>
+            <button id="near-turn-left" type="button" aria-label="선택한 분리벽 왼쪽으로 15도 회전">↶</button>
+            <button id="near-turn-right" type="button" aria-label="선택한 분리벽 오른쪽으로 15도 회전">↷</button>
+          </div>
+        </div>
         <div class="legend"><span><i class="dot entrance"></i> 보행자</span><span><i class="dot exit"></i> 출구</span><span><i class="dot fence"></i> 구조물</span><span id="heat-key" hidden><i class="dot heat"></i> 높은 혼잡</span></div>
       </section>
       <aside class="controls" aria-label="실행과 결과">
@@ -24,6 +44,7 @@
           <h2>이번 실행</h2>
           <div class="stats"><div><span>경과 시간</span><strong id="time">0.0초</strong></div><div><span>통과 인원</span><strong id="arrivals">0명</strong></div></div>
           <progress id="progress" value="0" max="100" aria-label="통과 인원"></progress>
+          <div class="buttons"><button id="speed-normal" type="button" aria-pressed="true">1배속</button><button id="speed-fast" type="button" aria-pressed="false">2배속</button></div>
         </section>
         <section class="panel tools">
           <h2>구조물 <span id="pieces">0 / 3개</span></h2>
@@ -45,6 +66,7 @@
   </main>
   <script defer src="src/levels.js"></script>
   <script defer src="src/simulation.js"></script>
+  <script defer src="src/observation.js"></script>
   <script defer src="src/main.js"></script>
 </body>
 </html>

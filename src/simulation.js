@@ -2,11 +2,13 @@ const dt = 1 / 60;
 const radius = 6;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 } };
+const wallLength = { min: 30, max: 150 };
 
 function segment(object) {
   const shape = geometry[object.type];
-  const dx = Math.cos(object.angle) * shape.half;
-  const dy = Math.sin(object.angle) * shape.half;
+  const half = object.type === 'wall' ? (object.length ?? shape.half * 2) / 2 : shape.half;
+  const dx = Math.cos(object.angle) * half;
+  const dy = Math.sin(object.angle) * half;
   return { ax: object.x - dx, ay: object.y - dy, bx: object.x + dx, by: object.y + dy, radius: shape.radius };
 }
 
@@ -19,6 +21,8 @@ function nearest(x, y, line) {
 }
 
 function validObject(level, object, others) {
+  if (object.type === 'wall' && object.length !== undefined &&
+      (!Number.isFinite(object.length) || object.length < wallLength.min || object.length > wallLength.max)) return false;
   const line = segment(object);
   const pad = line.radius + 2;
   if (Math.min(line.ax, line.bx) - pad < level.wall || Math.max(line.ax, line.bx) + pad > level.width - level.wall ||
@@ -47,7 +51,7 @@ function startCrowd(level, objects = []) {
     id, x: 123 + id % 10 * 57 + random() * 15,
     y: 290 + Math.floor(id / 10) * 14 + random() * 2,
     vx: 0, vy: 0, speed: 68 + random() * 38,
-    space: 12 + random() * 8, preference: random() * 2 - 1, pressure: 0,
+    space: 12 + random() * 8, preference: random() * 2 - 1, pressure: 0, blockedFor: 0,
   }));
   return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, lastExitTick: 0, atDeadline: null, finished: null };
 }
@@ -215,6 +219,8 @@ function advance(run) {
     person.vy += (ay / norm * speed - person.vy) * .13;
   }
   for (const person of people) {
+    person.beforeX = person.x;
+    person.beforeY = person.y;
     person.x += person.vx * dt;
     person.y += person.vy * dt;
     constrain(person, run);
@@ -237,6 +243,12 @@ function advance(run) {
       }
     }
     for (const person of people) constrain(person, run);
+  }
+  for (const person of people) {
+    const dx = person.x - person.beforeX;
+    const dy = person.y - person.beforeY;
+    person.blockedFor = person.pressure > .5 && dx * dx + dy * dy < .28 ** 2
+      ? Math.min(3, person.blockedFor + dt) : Math.max(0, person.blockedFor - dt * 4);
   }
   run.people = people.filter(person => person.y > level.wall - radius);
   if (run.people.length !== people.length) run.lastExitTick = run.ticks;

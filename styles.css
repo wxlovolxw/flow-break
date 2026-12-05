@@ -68,6 +68,17 @@ button:disabled { opacity: .42; cursor: default; }
 .rotation input { grid-column: 1 / -1; width: 100%; margin: 0; }
 .buttons button[aria-pressed="true"] { color: var(--fence); border-color: var(--fence); }
 canvas { touch-action: none; }
+.view-bar, .camera-tools { display: flex; flex-wrap: wrap; gap: 5px; }
+.view-bar { padding: 0 10px 9px; }
+.camera-tools[hidden], .wall-tools[hidden] { display: none; }
+.view-bar button { min-height: 34px; }
+.view-bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.map-frame { position: relative; }
+.map-frame canvas.observing { cursor: grab; }
+.map-frame canvas.observing:active { cursor: grabbing; }
+.wall-tools { display: flex; gap: 3px; position: absolute; transform: translate(-50%, -100%); padding: 3px; border: 1px solid #70838d; border-radius: 7px; background: #19252e; white-space: nowrap; }
+.wall-tools button { min-height: 32px; padding: 4px 7px; }
+.wall-tools.below { transform: translateX(-50%); }
 .palette button { touch-action: none; cursor: grab; }
 .palette button:active:not(:disabled) { cursor: grabbing; }
 .stats strong.overtime { color: #f5ac84; }
