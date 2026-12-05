@@ -11,7 +11,7 @@
   <main>
     <section class="intro">
       <div><h1>좁은 출구</h1><p>구조물을 배치해 출구 앞의 병목을 풀어보세요.</p></div>
-      <div class="goal">30초 안에 <strong>100명</strong></div>
+      <div class="goal"><span id="deadline">40초 안에</span> <strong>100명</strong></div>
     </section>
     <div class="workspace">
       <section class="board" aria-label="시뮬레이션 지도">
@@ -27,6 +27,11 @@
             <button id="camera-exit" type="button" aria-pressed="false">출구 보기</button>
             <button id="camera-reset" type="button">시점 초기화</button>
           </div>
+        </div>
+        <div class="view-bar terrain-bar" aria-label="지형">
+          <span>지형</span>
+          <button id="flat-terrain" type="button" aria-pressed="true">평지</button>
+          <button id="slope-terrain" type="button" aria-pressed="false">완만한 경사</button>
         </div>
         <div class="map-frame">
           <canvas id="map" width="760" height="460" tabindex="0" aria-label="이동과 설치 지도. 방향키로 위치를 바꾸고 Enter로 배치합니다."></canvas>
@@ -49,8 +54,8 @@
         <section class="panel tools">
           <h2>구조물 <span id="pieces">0 / 3개</span></h2>
           <p id="status" role="status"></p>
-          <div class="buttons palette"><button id="pillar" type="button" aria-pressed="false">원형 기둥</button><button id="wall" type="button" aria-pressed="false">분리벽</button></div>
-          <label class="rotation">분리벽 각도 <output id="degrees">0°</output><input id="angle" type="range" min="-180" max="180" step="1" value="0"></label>
+          <div class="buttons palette"><button id="pillar" type="button" aria-pressed="false">원형 기둥</button><button id="wall" type="button" aria-pressed="false">분리벽</button><button id="island" type="button" aria-pressed="false">완충섬</button></div>
+          <label class="rotation">구조물 각도 <output id="degrees">0°</output><input id="angle" type="range" min="-180" max="180" step="1" value="0"></label>
           <div class="buttons"><button id="turn-left" type="button" aria-label="반시계 방향으로 15도 회전">↶ 15°</button><button id="turn-right" type="button" aria-label="시계 방향으로 15도 회전">↷ 15°</button></div>
           <div class="buttons"><button id="undo" type="button">되돌리기</button><button id="remove" type="button">선택 삭제</button></div>
           <div class="buttons"><button id="run" type="button">실행</button><button id="reset" type="button">중단</button></div>

@@ -7,9 +7,11 @@
   const labels = { ready: '실행', running: '일시정지', paused: '계속 실행', done: '다시 실행' };
   let phase = 'ready';
   let baseline = null;
-  let baselinePending = false;
+  const baselineByLevel = new Map();
+  const pendingBaselines = new Set();
   let latest = null;
-  let round = startCrowd(stage);
+  let level = stage;
+  let round = startCrowd(level);
   let tool = null;
   let selected = null;
   let pointer = null;
@@ -19,6 +21,9 @@
   let beforeRotation = null;
   const defaultCamera = { yaw: -.37, pitch: .7, zoom: 1, focus: false };
   const camera = { ...defaultCamera };
+  const cameraGoal = { yaw: camera.yaw, pitch: camera.pitch };
+  let cameraFrame = null;
+  let cameraTime = null;
   let observing = false;
   let orbit = null;
   let playback = 1;
@@ -29,21 +34,28 @@
   let accumulator = 0;
 
   const editing = () => !observing && (phase === 'ready' || phase === 'done');
+  const structureTypes = Object.keys(geometry);
+  const canRotate = type => type === 'wall' || type === 'island';
   const seconds = value => `${value.toFixed(1)}초`;
   const pretty = result => result ? `${result.deadline}명 · ${result.finish === null ? '미완료' : seconds(result.finish)}` : '—';
   const shownAngle = () => Number(ui.angle.value) * Math.PI / 180;
 
   function sync() {
+    ui.deadline.textContent = `${level.seconds}초 안에`;
     ui.time.textContent = seconds(round.ticks * dt);
-    ui.time.classList.toggle('overtime', round.ticks * dt > stage.seconds);
+    ui.time.classList.toggle('overtime', round.ticks * dt > level.seconds);
     ui.arrivals.textContent = `${round.count}명`;
     ui.progress.value = round.count;
     ui.run.textContent = labels[phase];
     ui.reset.disabled = phase !== 'running' && phase !== 'paused';
     ui.remove.disabled = !editing() || selected === null;
     ui.undo.disabled = !editing() || history.length === 0;
-    ui.pillar.disabled = ui.wall.disabled = !editing() || layouts.length >= stage.limit;
-    ui.angle.disabled = !editing() || !(tool === 'wall' || selected?.type === 'wall');
+    const canPlace = editing() && layouts.length < level.limit;
+    for (const type of structureTypes) {
+      ui[type].disabled = !canPlace;
+      ui[type].setAttribute('aria-pressed', String(tool === type));
+    }
+    ui.angle.disabled = !editing() || !(canRotate(tool) || canRotate(selected?.type));
     ui['turn-left'].disabled = ui['turn-right'].disabled = ui.angle.disabled;
     ui['plan-view'].setAttribute('aria-pressed', String(!observing));
     ui['observation-view'].setAttribute('aria-pressed', String(observing));
@@ -59,15 +71,17 @@
       const line = segment(selected);
       const top = Math.min(line.ay, line.by);
       const below = top < 110;
-      ui['wall-tools'].style.left = `${clamp(selected.x / stage.width * 100, 24, 76)}%`;
-      ui['wall-tools'].style.top = `${(below ? Math.max(line.ay, line.by) + 24 : top - 24) / stage.height * 100}%`;
+      ui['wall-tools'].style.left = `${clamp(selected.x / level.width * 100, 24, 76)}%`;
+      ui['wall-tools'].style.top = `${(below ? Math.max(line.ay, line.by) + 24 : top - 24) / level.height * 100}%`;
       ui['wall-tools'].classList.toggle('below', below);
     }
     ui.degrees.textContent = `${ui.angle.value}°`;
-    for (const type of ['pillar', 'wall']) ui[type].setAttribute('aria-pressed', String(tool === type));
-    ui.pieces.textContent = `${layouts.length} / ${stage.limit}개`;
+    ui['flat-terrain'].setAttribute('aria-pressed', String(level === stage));
+    ui['slope-terrain'].setAttribute('aria-pressed', String(level === slopeStage));
+    ui['flat-terrain'].disabled = ui['slope-terrain'].disabled = phase === 'running' || phase === 'paused';
+    ui.pieces.textContent = `${layouts.length} / ${level.limit}개`;
     ui['heat-key'].hidden = !ui.heat.checked;
-    ui.baseline.textContent = baselinePending && !baseline ? '계산 중' : pretty(baseline);
+    ui.baseline.textContent = pendingBaselines.has(level) && !baseline ? '계산 중' : pretty(baseline);
     ui.result.textContent = pretty(latest);
     if (ui.status.textContent !== message) ui.status.textContent = message;
     if (latest && baseline) {
@@ -76,8 +90,8 @@
         const difference = baseline.finish - latest.finish;
         change = Math.abs(difference) < .05 ? ' · 기본과 같은 시간' : ` · 기본보다 ${seconds(Math.abs(difference))} ${difference > 0 ? '단축' : '증가'}`;
       }
-      ui.verdict.textContent = `${latest.deadline === stage.people ? '목표 달성' : '목표 미달'}${change}`;
-    }
+      ui.verdict.textContent = `${latest.deadline === level.people ? '목표 달성' : '목표 미달'}${change}`;
+    } else ui.verdict.textContent = '';
   }
 
   function drawObject(object, color) {
@@ -99,13 +113,24 @@
 
   function draw() {
     if (observing) { drawObservation(ctx, round, layouts, camera, ui.heat.checked); return; }
-    const { width, height, wall, door, buildBottom } = stage;
+    const { width, height, wall, door, buildBottom } = level;
     ctx.fillStyle = '#18232e';
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#222f3a';
     ctx.fillRect(wall, wall, width - wall * 2, height - wall * 2);
     ctx.fillStyle = '#293a49';
     ctx.fillRect(wall, buildBottom, width - wall * 2, height - wall - buildBottom);
+    if (level.terrain) {
+      const { left, right, near, far } = level.terrain;
+      ctx.fillStyle = '#58726d';
+      ctx.fillRect(left, near, right - left, far - near);
+      ctx.fillStyle = '#749187';
+      ctx.fillRect(left + 32, near + (far - near) * .3, right - left - 64, (far - near) * .4);
+      ctx.fillStyle = '#dce9dd';
+      ctx.font = '13px system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText('경사', left + 9, far - 11);
+    }
     ctx.strokeStyle = '#889da6';
     ctx.lineWidth = 6;
     ctx.lineCap = 'square';
@@ -176,17 +201,19 @@
   const resultOf = run => ({ finish: run.finished, deadline: run.atDeadline ?? run.count });
 
   function calculateBaseline() {
-    if (baseline || baselinePending) return;
-    baselinePending = true;
-    const reference = startCrowd(stage);
+    const scenario = level;
+    if (baselineByLevel.has(scenario) || pendingBaselines.has(scenario)) return;
+    pendingBaselines.add(scenario);
+    const reference = startCrowd(scenario);
     function stepReference() {
-      if (baseline) { baselinePending = false; return; }
+      if (baselineByLevel.has(scenario)) { pendingBaselines.delete(scenario); return; }
       const until = performance.now() + 6;
       do { advance(reference); } while (!complete(reference) && performance.now() < until);
       if (!complete(reference)) { requestAnimationFrame(stepReference); return; }
-      baseline = resultOf(reference);
-      baselinePending = false;
-      sync();
+      const result = resultOf(reference);
+      baselineByLevel.set(scenario, result);
+      pendingBaselines.delete(scenario);
+      if (scenario === level) { baseline = result; sync(); }
     }
     requestAnimationFrame(stepReference);
   }
@@ -203,7 +230,7 @@
       const result = resultOf(round);
       phase = 'done';
       if (layouts.length) latest = result;
-      else baseline = result;
+      else { baseline = result; baselineByLevel.set(level, result); }
       message = '구조물을 지도에 끌어 놓거나, 도구를 고른 뒤 빈 곳을 누르세요.';
       refresh();
       return;
@@ -213,12 +240,12 @@
   }
 
   function allowed(object, except = null) {
-    return validObject(stage, object, layouts.filter(item => item !== except));
+    return validObject(level, object, layouts.filter(item => item !== except));
   }
 
   function ready(note) {
     phase = 'ready';
-    round = startCrowd(stage, layouts);
+    round = startCrowd(level, layouts);
     message = note;
     refresh();
   }
@@ -260,7 +287,7 @@
   }
 
   function place(position) {
-    if (!editing() || !tool || layouts.length >= stage.limit) return;
+    if (!editing() || !tool || layouts.length >= level.limit) return;
     const object = { ...position, type: tool, angle: shownAngle() };
     if (!allowed(object)) {
       message = '벽, 다른 구조물, 출발 구역과 겹치지 않는 곳을 골라보세요.';
@@ -277,20 +304,20 @@
   function selectTool(type) {
     selected = null;
     tool = type;
-    if (tool === 'wall') ui.angle.value = 0;
+    if (canRotate(tool)) ui.angle.value = 0;
     message = tool ? '빈 곳에 놓으세요. 기존 구조물을 누르면 선택돼요.' : '구조물을 선택하거나 다시 실행하세요.';
   }
 
-  for (const type of ['pillar', 'wall']) {
+  for (const type of structureTypes) {
     const button = ui[type];
     button.addEventListener('click', event => {
       if (suppressClick === button && event.detail > 0) { suppressClick = null; return; }
-      if (!editing() || layouts.length >= stage.limit) return;
+      if (!editing() || layouts.length >= level.limit) return;
       selectTool(tool === type ? null : type);
       refresh();
     });
     button.addEventListener('pointerdown', event => {
-      if (!editing() || event.button !== 0 || event.isPrimary === false || layouts.length >= stage.limit) return;
+      if (!editing() || event.button !== 0 || event.isPrimary === false || layouts.length >= level.limit) return;
       suppressClick = null;
       trayDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
       button.setPointerCapture(event.pointerId);
@@ -312,7 +339,7 @@
       suppressClick = button;
       const position = mapPosition(event);
       pointer = null;
-      if (position.x >= 0 && position.y >= 0 && position.x <= stage.width && position.y <= stage.height) {
+      if (position.x >= 0 && position.y >= 0 && position.x <= level.width && position.y <= level.height) {
         place(position);
         if (tool) { tool = null; refresh(); }
       }
@@ -328,7 +355,7 @@
 
   function mapPosition(event) {
     const bounds = canvas.getBoundingClientRect();
-    return { x: (event.clientX - bounds.left) * stage.width / bounds.width, y: (event.clientY - bounds.top) * stage.height / bounds.height };
+    return { x: (event.clientX - bounds.left) * level.width / bounds.width, y: (event.clientY - bounds.top) * level.height / bounds.height };
   }
 
   canvas.addEventListener('pointerdown', event => {
@@ -342,7 +369,7 @@
     const position = mapPosition(event);
     if (selected?.type === 'wall') {
       const line = segment(selected);
-      const reach = 12 * stage.width / canvas.getBoundingClientRect().width;
+      const reach = 12 * level.width / canvas.getBoundingClientRect().width;
       const ends = [[line.ax, line.ay, -1], [line.bx, line.by, 1]];
       const handle = ends.find(([x, y]) => Math.hypot(position.x - x, position.y - y) <= reach);
       if (handle) {
@@ -354,7 +381,7 @@
     const hit = layouts.find(object => {
       const line = segment(object);
       const foot = nearest(position.x, position.y, line);
-      const touchPad = 12 * stage.width / canvas.getBoundingClientRect().width;
+      const touchPad = 12 * level.width / canvas.getBoundingClientRect().width;
       return Math.hypot(position.x - foot.x, position.y - foot.y) <= Math.max(line.radius + 5, touchPad);
     });
     if (tool && !hit) { place(position); return; }
@@ -369,11 +396,9 @@
   });
   canvas.addEventListener('pointermove', event => {
     if (observing && orbit?.id === event.pointerId) {
-      camera.yaw += (event.clientX - orbit.x) * .012;
-      camera.pitch = clamp(camera.pitch + (event.clientY - orbit.y) * .008, .25, 1.16);
+      aimCamera((event.clientX - orbit.x) * .0032, (event.clientY - orbit.y) * .0023);
       orbit.x = event.clientX;
       orbit.y = event.clientY;
-      draw();
       return;
     }
     if (!editing() || (drag && drag.id !== event.pointerId)) return;
@@ -415,15 +440,13 @@
   canvas.addEventListener('keydown', event => {
     if (observing) {
       const controls = {
-        ArrowLeft: () => { camera.yaw -= .16; }, ArrowRight: () => { camera.yaw += .16; },
-        ArrowUp: () => { camera.pitch = clamp(camera.pitch + .1, .25, 1.16); },
-        ArrowDown: () => { camera.pitch = clamp(camera.pitch - .1, .25, 1.16); },
+        ArrowLeft: () => aimCamera(-.12, 0), ArrowRight: () => aimCamera(.12, 0),
+        ArrowUp: () => aimCamera(0, .07), ArrowDown: () => aimCamera(0, -.07),
         '+': () => zoomCamera(.16), '-': () => zoomCamera(-.16),
       };
       if (!Object.hasOwn(controls, event.key)) return;
       event.preventDefault();
       controls[event.key]();
-      draw();
       return;
     }
     if (!editing()) return;
@@ -436,18 +459,18 @@
     if (!Object.hasOwn(map, event.key)) return;
     event.preventDefault();
     const [x, y] = map[event.key];
-    cursor = { x: clamp(cursor.x + x, stage.wall, stage.width - stage.wall), y: clamp(cursor.y + y, stage.wall, stage.buildBottom) };
+    cursor = { x: clamp(cursor.x + x, level.wall, level.width - level.wall), y: clamp(cursor.y + y, level.wall, level.buildBottom) };
     pointer = cursor;
     draw();
   });
 
   function previewRotation() {
     const angle = shownAngle();
-    if (editing() && selected?.type === 'wall') {
+    if (editing() && canRotate(selected?.type)) {
       if (allowed({ ...selected, angle }, selected)) {
         beforeRotation ??= snapshot();
         selected.angle = angle;
-        ready('분리벽 각도를 바꿨어요.');
+        ready('구조물 각도를 바꿨어요.');
         return;
       }
       ui.angle.value = Math.round(selected.angle * 180 / Math.PI);
@@ -474,6 +497,12 @@
   function setView(next) {
     observing = next;
     drag = trayDrag = pointer = orbit = null;
+    if (!next && cameraFrame !== null) {
+      cancelAnimationFrame(cameraFrame);
+      cameraFrame = cameraTime = null;
+      cameraGoal.yaw = camera.yaw;
+      cameraGoal.pitch = camera.pitch;
+    }
     canvas.setAttribute('aria-label', next
       ? '사선 관찰 지도. 방향키로 회전하고 더하기와 빼기로 확대·축소합니다.'
       : '이동과 설치 지도. 방향키로 위치를 바꾸고 Enter로 배치합니다.');
@@ -483,13 +512,48 @@
     camera.zoom = clamp(camera.zoom + delta, .65, 2.5);
     draw();
   }
+  function easeCamera(now) {
+    const elapsed = cameraTime === null ? 16 : Math.min(now - cameraTime, 50);
+    cameraTime = now;
+    const fraction = 1 - Math.exp(-elapsed / 92);
+    camera.yaw += (cameraGoal.yaw - camera.yaw) * fraction;
+    camera.pitch += (cameraGoal.pitch - camera.pitch) * fraction;
+    if (Math.abs(cameraGoal.yaw - camera.yaw) + Math.abs(cameraGoal.pitch - camera.pitch) < .001) {
+      Object.assign(camera, cameraGoal);
+      cameraFrame = cameraTime = null;
+    } else {
+      cameraFrame = requestAnimationFrame(easeCamera);
+    }
+    if (phase !== 'running') draw();
+  }
+  function aimCamera(yaw, pitch) {
+    cameraGoal.yaw += yaw;
+    cameraGoal.pitch = clamp(cameraGoal.pitch + pitch, .25, 1.16);
+    if (cameraFrame === null) cameraFrame = requestAnimationFrame(easeCamera);
+  }
+  function switchTerrain(next) {
+    if (level === next || phase === 'running' || phase === 'paused') return;
+    level = next;
+    baseline = baselineByLevel.get(level) ?? null;
+    latest = null;
+    ready(level.terrain ? '경사를 오르는 구간에서는 보행 속도가 줄어요.' : '평지 지형으로 바꿨어요.');
+  }
+  ui['flat-terrain'].addEventListener('click', () => switchTerrain(stage));
+  ui['slope-terrain'].addEventListener('click', () => switchTerrain(slopeStage));
   ui['plan-view'].addEventListener('click', () => setView(false));
   ui['observation-view'].addEventListener('click', () => setView(true));
-  ui['camera-left'].addEventListener('click', () => { camera.yaw -= Math.PI / 4; draw(); });
-  ui['camera-right'].addEventListener('click', () => { camera.yaw += Math.PI / 4; draw(); });
+  ui['camera-left'].addEventListener('click', () => aimCamera(-Math.PI / 12, 0));
+  ui['camera-right'].addEventListener('click', () => aimCamera(Math.PI / 12, 0));
   ui['camera-less'].addEventListener('click', () => zoomCamera(-.2));
   ui['camera-more'].addEventListener('click', () => zoomCamera(.2));
-  ui['camera-reset'].addEventListener('click', () => { Object.assign(camera, defaultCamera); refresh(); });
+  ui['camera-reset'].addEventListener('click', () => {
+    camera.zoom = defaultCamera.zoom;
+    camera.focus = false;
+    const yaw = (cameraGoal.yaw - defaultCamera.yaw) % (Math.PI * 2);
+    const resetTurn = Math.atan2(Math.sin(-yaw), Math.cos(-yaw));
+    aimCamera(resetTurn, defaultCamera.pitch - cameraGoal.pitch);
+    refresh();
+  });
   ui['camera-exit'].addEventListener('click', () => {
     camera.focus = !camera.focus;
     camera.zoom = camera.focus ? 1.65 : 1;
@@ -515,7 +579,7 @@
     }
     const restarting = phase !== 'paused';
     if (restarting) {
-      round = startCrowd(stage, layouts);
+      round = startCrowd(level, layouts);
       accumulator = 0;
       if (layouts.length) calculateBaseline();
     }

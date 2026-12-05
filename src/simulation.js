@@ -1,7 +1,7 @@
 const dt = 1 / 60;
 const radius = 6;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 } };
+const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 }, island: { half: 41, radius: 18 } };
 const wallLength = { min: 30, max: 150 };
 
 function segment(object) {
@@ -18,6 +18,14 @@ function nearest(x, y, line) {
   const lengthSquared = dx * dx + dy * dy;
   const t = lengthSquared ? clamp(((x - line.ax) * dx + (y - line.ay) * dy) / lengthSquared, 0, 1) : 0;
   return { x: line.ax + t * dx, y: line.ay + t * dy };
+}
+
+function terrainHeight(level, x, y) {
+  const terrain = level.terrain;
+  if (!terrain) return 0;
+  const cross = Math.min((x - terrain.left) / 49, (terrain.right - x) / 49);
+  const forward = Math.min(y - terrain.near, terrain.far - y) * 2 / (terrain.far - terrain.near);
+  return Math.max(0, Math.min(1, cross, forward)) * terrain.height;
 }
 
 function validObject(level, object, others) {
@@ -213,8 +221,12 @@ function advance(run) {
       ay += weight * .45;
     }
     person.pressure += (pressure - person.pressure) * .06;
-    const speed = person.speed / (1 + person.pressure * person.pressure * 7);
     const norm = Math.max(1, Math.hypot(ax, ay));
+    const uphill = level.terrain
+      ? Math.max(0, terrainHeight(level, person.x + ax / norm * 8, person.y + ay / norm * 8) -
+          terrainHeight(level, person.x, person.y)) / 8
+      : 0;
+    const speed = person.speed / ((1 + person.pressure * person.pressure * 7) * (1 + uphill * 1.9));
     person.vx += (ax / norm * speed - person.vx) * .13;
     person.vy += (ay / norm * speed - person.vy) * .13;
   }
@@ -260,4 +272,4 @@ function advance(run) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { advance, dt, geometry, radius, segment, startCrowd, validObject };
+if (typeof module !== 'undefined') module.exports = { advance, dt, geometry, radius, segment, startCrowd, terrainHeight, validObject };

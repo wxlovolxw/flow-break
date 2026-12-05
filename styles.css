@@ -73,6 +73,8 @@ canvas { touch-action: none; }
 .camera-tools[hidden], .wall-tools[hidden] { display: none; }
 .view-bar button { min-height: 34px; }
 .view-bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.terrain-bar { align-items: center; }
+.terrain-bar span { padding-inline: 3px; font-size: 13px; color: var(--muted); }
 .map-frame { position: relative; }
 .map-frame canvas.observing { cursor: grab; }
 .map-frame canvas.observing:active { cursor: grabbing; }
