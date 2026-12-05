@@ -22,7 +22,7 @@ function validObject(level, object, others) {
   const line = segment(object);
   const pad = line.radius + 2;
   if (Math.min(line.ax, line.bx) - pad < level.wall || Math.max(line.ax, line.bx) + pad > level.width - level.wall ||
-      Math.min(line.ay, line.by) - pad < level.wall + 2 || Math.max(line.ay, line.by) + pad > 276) return false;
+      Math.min(line.ay, line.by) - pad < level.wall + 2 || Math.max(line.ay, line.by) + pad > level.buildBottom) return false;
   for (const other of others) {
     // Sample each axis at intervals smaller than either structure's thickness.
     const obstacle = segment(other);
@@ -49,7 +49,7 @@ function startCrowd(level, objects = []) {
     vx: 0, vy: 0, speed: 68 + random() * 38,
     space: 12 + random() * 8, preference: random() * 2 - 1, pressure: 0,
   }));
-  return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, atDeadline: null, finished: null };
+  return { level, people, obstacles: objects.map(segment), ticks: 0, count: 0, lastExitTick: 0, atDeadline: null, finished: null };
 }
 
 function constrain(person, run) {
@@ -72,15 +72,114 @@ function constrain(person, run) {
   }
 }
 
+function openPoint(x, y, run, padding = 0) {
+  const { level } = run;
+  if (x < level.wall + radius || x > level.width - level.wall - radius ||
+      y < level.wall + radius || y > level.height - level.wall - radius) return false;
+  return run.obstacles.every(line => {
+    const foot = nearest(x, y, line);
+    return Math.hypot(x - foot.x, y - foot.y) >= line.radius + radius + padding;
+  });
+}
+
+function clearPath(a, b, run) {
+  const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 3);
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    if (!openPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, run, -.02)) return false;
+  }
+  return true;
+}
+
+function escapeField(run) {
+  const { level } = run;
+  const step = 8;
+  const edge = level.wall + radius;
+  const width = 1 + Math.floor((level.width - edge * 2) / step);
+  const height = 1 + Math.floor((level.height - edge * 2) / step);
+  const points = Array.from({ length: width * height }, (_, i) => ({
+    x: edge + (i % width) * step, y: edge + Math.floor(i / width) * step,
+  }));
+  const next = new Int32Array(points.length).fill(-1);
+  const free = points.map(p => openPoint(p.x, p.y, run, .8));
+  const queue = [];
+  for (let i = 0; i < width; i++) {
+    const p = points[i];
+    if (free[i] && p.x >= level.door.left + radius && p.x <= level.door.right - radius) {
+      next[i] = i;
+      queue.push(i);
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i];
+    for (const offset of [-width, width, -1, 1]) {
+      const neighbor = cell + offset;
+      if (!free[neighbor] || next[neighbor] !== -1 ||
+          Math.hypot(points[cell].x - points[neighbor].x, points[cell].y - points[neighbor].y) > step ||
+          !clearPath(points[cell], points[neighbor], run)) continue;
+      next[neighbor] = cell;
+      queue.push(neighbor);
+    }
+  }
+  return { points, next };
+}
+
+function escapeRoute(person, run) {
+  const { points, next } = run.escapeField ??= escapeField(run);
+  let start = -1;
+  let best = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (next[i] === -1 || Math.abs(p.x - person.x) > 24 || Math.abs(p.y - person.y) > 24) continue;
+    const distance = Math.hypot(p.x - person.x, p.y - person.y);
+    if (distance < best && clearPath(person, p, run)) { best = distance; start = i; }
+  }
+  if (start === -1) return null;
+  const path = [];
+  let cell = start;
+  let from = person;
+  while (cell !== next[cell]) {
+    let look = cell;
+    for (let i = 0; i < 8 && look !== next[look] && clearPath(from, points[next[look]], run); i++) look = next[look];
+    path.push(points[look]);
+    from = points[look];
+    cell = next[look];
+  }
+  if (path.at(-1) !== points[cell]) path.push(points[cell]);
+  path.push({ x: points[cell].x, y: -14 });
+  return path;
+}
+
 function advance(run) {
   if (run.finished !== null || run.ticks >= 3600) return;
   run.ticks++;
   const { people, level } = run;
   const center = (level.door.left + level.door.right) / 2;
   for (const person of people) {
-    const dx = center + person.preference * 10 - person.x;
-    const dy = -14 - person.y;
-    const distance = Math.hypot(dx, dy);
+    const exitX = center + person.preference * 10;
+    if (run.obstacles.length && run.ticks % 84 === person.id % 84) {
+      const mouth = { x: exitX, y: level.wall + radius };
+      const moved = person.lastPosition ? Math.hypot(person.x - person.lastPosition.x, person.y - person.lastPosition.y) : Infinity;
+      const stalled = person.pressure < .26 || run.ticks - run.lastExitTick > 168;
+      if (stalled && moved < (person.route ? 8 : 15) && person.y >= mouth.y && person.y < level.buildBottom + radius) {
+        if (clearPath(person, mouth, run)) {
+          person.route = [mouth, { x: exitX, y: -14 }];
+        } else {
+          person.route = escapeRoute(person, run) ?? person.route;
+        }
+      }
+      person.lastPosition = { x: person.x, y: person.y };
+    }
+    if (person.route?.length > 1) {
+      const [first, second] = person.route;
+      const gap = Math.hypot(first.x - person.x, first.y - person.y);
+      if (gap < 3 || (second.y >= level.wall + radius && gap < 14 && clearPath(person, second, run))) person.route.shift();
+    }
+    const inDoor = person.y < level.wall + radius;
+    const target = inDoor ? { x: person.x, y: -14 } : person.route?.[0] ?? { x: exitX, y: -14 };
+    const dx = target.x - person.x;
+    const dy = target.y - person.y;
+    const distance = Math.hypot(dx, dy) || 1;
     let ax = dx / distance;
     let ay = dy / distance;
     let pressure = 0;
@@ -97,6 +196,7 @@ function advance(run) {
       ay += oy / separation * weight * .8;
     }
     for (const obstacle of run.obstacles) {
+      if (person.route) break;
       const foot = nearest(person.x, person.y - 12, obstacle);
       const ox = person.x - foot.x;
       const oy = person.y - foot.y;
@@ -139,6 +239,7 @@ function advance(run) {
     for (const person of people) constrain(person, run);
   }
   run.people = people.filter(person => person.y > level.wall - radius);
+  if (run.people.length !== people.length) run.lastExitTick = run.ticks;
   run.count = level.people - run.people.length;
   if (run.ticks === level.seconds * 60) run.atDeadline = run.count;
   if (run.count === level.people) {

@@ -68,6 +68,8 @@ button:disabled { opacity: .42; cursor: default; }
 .rotation input { grid-column: 1 / -1; width: 100%; margin: 0; }
 .buttons button[aria-pressed="true"] { color: var(--fence); border-color: var(--fence); }
 canvas { touch-action: none; }
+.palette button { touch-action: none; cursor: grab; }
+.palette button:active:not(:disabled) { cursor: grabbing; }
 .stats strong.overtime { color: #f5ac84; }
 @media (max-width: 780px) {
   .workspace { grid-template-columns: 1fr; }

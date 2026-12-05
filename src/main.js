@@ -3,6 +3,7 @@
   const canvas = ui.map;
   const ctx = canvas.getContext('2d');
   const layouts = [];
+  const history = [];
   const labels = { ready: '실행', running: '일시정지', paused: '계속 실행', done: '다시 실행' };
   let phase = 'ready';
   let baseline = null;
@@ -12,6 +13,9 @@
   let selected = null;
   let pointer = null;
   let drag = null;
+  let trayDrag = null;
+  let suppressClick = null;
+  let beforeRotation = null;
   let cursor = { x: 360, y: 105 };
   let message = '기본 배치를 실행해 출구 앞에서 사람이 어떻게 모이는지 보세요.';
   let raf;
@@ -31,6 +35,7 @@
     ui.run.textContent = phase === 'ready' && baseline === null ? '기본 배치 실행' : labels[phase];
     ui.reset.disabled = phase !== 'running' && phase !== 'paused';
     ui.remove.disabled = !editing() || selected === null;
+    ui.undo.disabled = !editing() || history.length === 0;
     ui.pillar.disabled = ui.wall.disabled = !editing() || layouts.length >= stage.limit;
     ui.angle.disabled = !editing() || !(tool === 'wall' || selected?.type === 'wall');
     ui.degrees.textContent = `${ui.angle.value}°`;
@@ -68,13 +73,13 @@
   }
 
   function draw() {
-    const { width, height, wall, door } = stage;
+    const { width, height, wall, door, buildBottom } = stage;
     ctx.fillStyle = '#18232e';
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#222f3a';
     ctx.fillRect(wall, wall, width - wall * 2, height - wall * 2);
     ctx.fillStyle = '#293a49';
-    ctx.fillRect(wall, 276, width - wall * 2, height - wall - 276);
+    ctx.fillRect(wall, buildBottom, width - wall * 2, height - wall - buildBottom);
     ctx.strokeStyle = '#889da6';
     ctx.lineWidth = 6;
     ctx.lineCap = 'square';
@@ -131,7 +136,7 @@
       phase = 'done';
       if (layouts.length) latest = result;
       else baseline = result;
-      message = '결과를 확인하고 구조물을 배치하거나 옮겨보세요.';
+      message = '구조물을 지도에 끌어 놓거나, 도구를 고른 뒤 빈 곳을 누르세요.';
       refresh();
       return;
     }
@@ -150,6 +155,15 @@
     refresh();
   }
 
+  const snapshot = () => layouts.map(object => ({ ...object }));
+
+  function undo() {
+    if (!editing() || !history.length) return;
+    layouts.splice(0, layouts.length, ...history.pop());
+    selected = tool = pointer = beforeRotation = drag = null;
+    ready('직전 구조물 편집을 되돌렸어요.');
+  }
+
   function place(position) {
     if (!editing() || !tool || layouts.length >= stage.limit) return;
     const object = { ...position, type: tool, angle: shownAngle() };
@@ -158,20 +172,64 @@
       refresh();
       return;
     }
+    history.push(snapshot());
     layouts.push(object);
     selected = object;
     tool = null;
     ready('구조물을 배치했어요. 드래그해 옮기거나 실행할 수 있어요.');
   }
 
-  for (const type of ['pillar', 'wall']) ui[type].addEventListener('click', () => {
-    if (!editing() || layouts.length >= stage.limit) return;
+  function selectTool(type) {
     selected = null;
-    tool = tool === type ? null : type;
+    tool = type;
     if (tool === 'wall') ui.angle.value = 0;
-    message = tool ? '지도에서 설치할 위치를 선택하세요.' : '구조물을 선택하거나 다시 실행하세요.';
-    refresh();
-  });
+    message = tool ? '빈 곳에 놓으세요. 기존 구조물을 누르면 선택돼요.' : '구조물을 선택하거나 다시 실행하세요.';
+  }
+
+  for (const type of ['pillar', 'wall']) {
+    const button = ui[type];
+    button.addEventListener('click', event => {
+      if (suppressClick === button && event.detail > 0) { suppressClick = null; return; }
+      if (!editing() || layouts.length >= stage.limit) return;
+      selectTool(tool === type ? null : type);
+      refresh();
+    });
+    button.addEventListener('pointerdown', event => {
+      if (!editing() || event.button !== 0 || event.isPrimary === false || layouts.length >= stage.limit) return;
+      suppressClick = null;
+      trayDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+      button.setPointerCapture(event.pointerId);
+    });
+    button.addEventListener('pointermove', event => {
+      if (trayDrag?.id !== event.pointerId) return;
+      if (!trayDrag.active && Math.hypot(event.clientX - trayDrag.x, event.clientY - trayDrag.y) >= 7) {
+        trayDrag.active = true;
+        selectTool(type);
+        sync();
+      }
+      if (trayDrag.active) { pointer = mapPosition(event); draw(); }
+    });
+    button.addEventListener('pointerup', event => {
+      if (trayDrag?.id !== event.pointerId) return;
+      const active = trayDrag.active;
+      trayDrag = null;
+      if (!active) return;
+      suppressClick = button;
+      const position = mapPosition(event);
+      pointer = null;
+      if (position.x >= 0 && position.y >= 0 && position.x <= stage.width && position.y <= stage.height) {
+        place(position);
+        if (tool) { tool = null; refresh(); }
+      }
+      else { selectTool(null); refresh(); }
+    });
+    button.addEventListener('pointercancel', event => {
+      if (trayDrag?.id !== event.pointerId) return;
+      trayDrag = pointer = null;
+      selectTool(null);
+      refresh();
+    });
+  }
 
   function mapPosition(event) {
     const bounds = canvas.getBoundingClientRect();
@@ -179,35 +237,42 @@
   }
 
   canvas.addEventListener('pointerdown', event => {
-    if (!editing()) return;
+    if (!editing() || event.button !== 0 || event.isPrimary === false) return;
     const position = mapPosition(event);
-    if (tool) { place(position); return; }
-    selected = layouts.find(object => {
+    const hit = layouts.find(object => {
       const line = segment(object);
       const foot = nearest(position.x, position.y, line);
       return Math.hypot(position.x - foot.x, position.y - foot.y) <= line.radius + 5;
-    }) ?? null;
+    });
+    if (tool && !hit) { place(position); return; }
+    selected = hit ?? null;
     if (selected) {
+      tool = null;
       ui.angle.value = Math.round(selected.angle * 180 / Math.PI);
-      drag = { object: selected, candidate: { ...selected }, offsetX: selected.x - position.x, offsetY: selected.y - position.y };
+      drag = { id: event.pointerId, object: selected, candidate: { ...selected }, offsetX: selected.x - position.x, offsetY: selected.y - position.y };
       canvas.setPointerCapture(event.pointerId);
     }
     refresh();
   });
   canvas.addEventListener('pointermove', event => {
-    if (!editing()) return;
+    if (!editing() || (drag && drag.id !== event.pointerId)) return;
     pointer = mapPosition(event);
     if (drag) drag.candidate = { ...drag.object, x: pointer.x + drag.offsetX, y: pointer.y + drag.offsetY };
     draw();
   });
   canvas.addEventListener('pointerleave', () => { pointer = null; if (editing()) draw(); });
-  canvas.addEventListener('pointercancel', () => { drag = null; draw(); });
-  canvas.addEventListener('pointerup', () => {
-    if (!drag) return;
+  canvas.addEventListener('pointercancel', event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    draw();
+  });
+  canvas.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
     const { object, candidate } = drag;
     drag = null;
     if (allowed(candidate, object)) {
       if (object.x === candidate.x && object.y === candidate.y) { refresh(); return; }
+      history.push(snapshot());
       Object.assign(object, candidate);
       ready('구조물을 옮겼어요. 다시 실행해 비교하세요.');
     } else {
@@ -216,13 +281,17 @@
     }
   });
   canvas.addEventListener('keydown', event => {
-    if (!editing() || !tool) return;
+    if (!editing()) return;
+    if (event.key === 'Escape') { selectTool(null); pointer = null; refresh(); return; }
+    if (event.key === 'Delete') { event.preventDefault(); removeSelected(); return; }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); return; }
+    if (!tool) return;
     if (event.key === 'Enter') { event.preventDefault(); place(cursor); return; }
     const map = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, -6], ArrowDown: [0, 6] };
     if (!Object.hasOwn(map, event.key)) return;
     event.preventDefault();
     const [x, y] = map[event.key];
-    cursor = { x: clamp(cursor.x + x, stage.wall, stage.width - stage.wall), y: clamp(cursor.y + y, stage.wall, 276) };
+    cursor = { x: clamp(cursor.x + x, stage.wall, stage.width - stage.wall), y: clamp(cursor.y + y, stage.wall, stage.buildBottom) };
     pointer = cursor;
     draw();
   });
@@ -231,6 +300,7 @@
     const angle = shownAngle();
     if (editing() && selected?.type === 'wall') {
       if (allowed({ ...selected, angle }, selected)) {
+        beforeRotation ??= snapshot();
         selected.angle = angle;
         ready('분리벽 각도를 바꿨어요.');
         return;
@@ -239,6 +309,11 @@
       message = '다른 구조물이나 벽과 겹치는 각도예요.';
     }
     refresh();
+  });
+  ui.angle.addEventListener('change', () => {
+    if (beforeRotation) history.push(beforeRotation);
+    beforeRotation = null;
+    sync();
   });
   ui.run.addEventListener('click', () => {
     if (phase === 'running') {
@@ -249,7 +324,7 @@
       return;
     }
     if (phase !== 'paused') { round = startCrowd(stage, layouts); accumulator = 0; }
-    drag = pointer = tool = selected = null;
+    drag = trayDrag = pointer = tool = selected = null;
     phase = 'running';
     previous = undefined;
     message = '실행을 끝내거나 중단하면 구조물을 바꿀 수 있어요.';
@@ -257,12 +332,15 @@
     raf = requestAnimationFrame(frame);
   });
   ui.reset.addEventListener('click', () => { cancelAnimationFrame(raf); ready('실행을 중단했어요.'); });
-  ui.remove.addEventListener('click', () => {
+  function removeSelected() {
     if (!editing() || !selected) return;
+    history.push(snapshot());
     layouts.splice(layouts.indexOf(selected), 1);
-    selected = null;
+    selected = drag = null;
     ready('선택한 구조물을 삭제했어요.');
-  });
+  }
+  ui.remove.addEventListener('click', removeSelected);
+  ui.undo.addEventListener('click', undo);
   ui.heat.addEventListener('change', refresh);
   refresh();
 })();

@@ -39,6 +39,18 @@ test('pedestrians advance continuously and only leave through the doorway', () =
   assert.equal(run.count + run.people.length, 100);
 });
 
+test('pedestrians get around a structure that traps them against the upper wall', () => {
+  const layouts = [
+    [pillar(430, 48)],
+    [{ type: 'wall', x: 322, y: 48, angle: Math.PI * .12 }],
+  ];
+  for (const objects of layouts) {
+    assert.ok(validObject(stage, objects[0], []));
+    const result = play(objects);
+    assert.ok(result.elapsed > stage.seconds && result.elapsed < 60);
+  }
+});
+
 test('rotated walls affect shape and invalid placements are rejected', () => {
   const wall = { type: 'wall', x: 301.5, y: 110.2, angle: Math.PI / 2 };
   assert.ok(validObject(stage, wall, []));
