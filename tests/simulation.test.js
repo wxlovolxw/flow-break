@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { stage, corridorStage } = require('../src/levels.js');
+const { stage, corridorStage, mergeStage, plazaStage, lobbyStage } = require('../src/levels.js');
 const { advance, radius, segment, startCrowd, validObject } = require('../src/simulation.js');
 
 const pillar = (x, y) => ({ type: 'pillar', x, y, angle: 0 });
@@ -123,4 +123,51 @@ test('rotated walls affect shape and invalid placements are rejected', () => {
   assert.equal(validObject(stage, pillar(370, 150), [long]), false);
   assert.equal(validObject(stage, pillar(370, 150), [short]), true);
   assert.equal(validObject(stage, { ...long, length: 151 }, []), false);
+});
+
+test('each new stage has a generous empty-map deadline and uses its assigned exits', () => {
+  for (const level of [mergeStage, plazaStage, lobbyStage]) {
+    const run = startCrowd(level);
+    while (run.finished === null && run.ticks < 3600) {
+      const previous = run.people;
+      advance(run);
+      if (run.people.length === previous.length) continue;
+      const remaining = new Set(run.people);
+      for (const person of previous) {
+        if (remaining.has(person)) continue;
+        const exit = level.map.exits[person.exit];
+        const vertical = exit.side === 'right';
+        const across = vertical ? person.y : person.x;
+        assert.ok(across >= exit.from + radius && across <= exit.to - radius);
+        assert.ok(vertical ? person.x >= level.width - level.wall + radius : person.y <= level.wall - radius);
+        if (!level.map.chooseExit) assert.equal(person.exit, level.map.groups[person.group].exit);
+      }
+    }
+    assert.deepEqual(run.groupArrivals, level.map.groups.map(group => group.count));
+    assert.equal(run.atDeadline, level.people);
+    assert.equal(level.seconds, Math.ceil(run.finished * 1.15 / 5) * 5);
+  }
+});
+
+test('mapped stages reject placement over fixed walls and starting crowds', () => {
+  assert.equal(validObject(mergeStage, pillar(320, 106), []), false);
+  assert.equal(validObject(plazaStage, pillar(260, 111), []), false);
+  assert.equal(validObject(lobbyStage, { type: 'arrow', x: 405, y: 328, angle: 0 }, []), false);
+});
+
+test('layout changes can ease the merge, separate crossing flows, and use both lobby exits', () => {
+  const layouts = [
+    [mergeStage, { type: 'arrow', x: 434, y: 283, angle: 0 }],
+    [plazaStage, { type: 'wall', x: 242, y: 224, angle: Math.PI * 3 / 8 }],
+    [lobbyStage, { type: 'arrow', x: 449, y: 265, angle: -.85 }],
+  ];
+  for (const [level, piece] of layouts) {
+    assert.ok(validObject(level, piece, []));
+    const baseline = play([], level);
+    const run = startCrowd(level, [piece]);
+    while (run.finished === null && run.ticks < 3600) advance(run);
+    assert.equal(run.atDeadline, level.people);
+    assert.ok(run.finished > 0 && run.finished < baseline.elapsed);
+    if (level === lobbyStage) assert.ok(run.exitArrivals.every(count => count > 0));
+  }
 });

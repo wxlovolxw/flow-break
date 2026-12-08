@@ -2,6 +2,13 @@
   const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), node => [node.id, node]));
   const canvas = ui.map;
   const ctx = canvas.getContext('2d');
+  const stages = [
+    { level: stage, button: 'exit-stage', name: '좁은 출구', instruction: '구조물을 배치해 출구 앞의 병목을 풀어보세요.' },
+    { level: corridorStage, button: 'corridor-stage', name: '양방향 통로', instruction: '마주 오는 두 흐름에 각각 지나갈 공간을 만들어 주세요.' },
+    { level: mergeStage, button: 'merge-stage', name: '환승 Y자 합류', instruction: '왼쪽과 위쪽에서 온 두 무리가 한 통로로 매끄럽게 합류하도록 해보세요.' },
+    { level: plazaStage, button: 'plaza-stage', name: '엇갈리는 광장', instruction: '동쪽행과 북쪽행이 광장 한가운데에서 덜 엉키도록 해보세요.' },
+    { level: lobbyStage, button: 'lobby-stage', name: '두 출구 로비', instruction: '가까운 출구 A에 모이는 사람들을 출구 B로 분산해 보세요.' },
+  ];
   let layouts = [];
   let history = [];
   const savedStages = new Map();
@@ -46,10 +53,12 @@
 
   function sync() {
     ui.deadline.textContent = `${level.seconds}초 안에`;
+    ui.target.textContent = `${level.people}명`;
     const corridor = Boolean(level.corridor);
     ui.time.textContent = seconds(round.ticks * dt);
     ui.time.classList.toggle('overtime', round.ticks * dt > level.seconds);
     ui.arrivals.textContent = `${round.count}명`;
+    ui.progress.max = level.people;
     ui.progress.value = round.count;
     ui.run.textContent = labels[phase];
     ui.reset.disabled = phase !== 'running' && phase !== 'paused';
@@ -81,11 +90,17 @@
       ui['wall-tools'].classList.toggle('below', below);
     }
     ui.degrees.textContent = `${ui.angle.value}°`;
-    ui['exit-stage'].setAttribute('aria-pressed', String(!corridor));
-    ui['corridor-stage'].setAttribute('aria-pressed', String(corridor));
-    ui['exit-stage'].disabled = ui['corridor-stage'].disabled = phase === 'running' || phase === 'paused';
-    ui['leftbound-legend'].hidden = ui['direction-counts'].hidden = !corridor;
+    for (const entry of stages) {
+      ui[entry.button].setAttribute('aria-pressed', String(entry.level === level));
+      ui[entry.button].disabled = phase === 'running' || phase === 'paused';
+    }
+    ui['leftbound-legend'].hidden = ui['direction-counts'].hidden = !corridor && !level.map;
     if (corridor) ui['direction-counts'].textContent = `오른쪽 출구 ${round.rightbound} / 50 · 왼쪽 출구 ${round.leftbound} / 50`;
+    if (level.map) {
+      ui['direction-counts'].textContent = level.map.chooseExit
+        ? level.map.exits.map((exit, i) => `${exit.label} ${round.exitArrivals[i]}명`).join(' · ')
+        : level.map.groups.map((group, i) => `${group.label} ${round.groupArrivals[i]} / ${group.count}`).join(' · ');
+    }
     ui.pieces.textContent = `구조물 ${layouts.length - arrowCount()} / ${level.limit} · 스티커 ${arrowCount()} / ${arrowLimit}`;
     ui['heat-key'].hidden = !ui.heat.checked;
     ui.baseline.textContent = pendingBaselines.has(level) && !baseline ? '계산 중' : pretty(baseline);
@@ -127,12 +142,63 @@
     }
   }
 
+  function drawMap() {
+    const { width, height, wall, map } = level;
+    const { walls, gates } = mapEdges(level);
+    ctx.fillStyle = '#293a49';
+    ctx.fillRect(wall, wall, width - 2 * wall, height - 2 * wall);
+    map.groups.forEach((group, index) => {
+      ctx.fillStyle = index ? '#624a4b' : '#365467';
+      ctx.fillRect(group.x - 10, group.y - 10, (group.columns - 1) * spawnSpacing + 23,
+        (Math.ceil(group.count / group.columns) - 1) * spawnSpacing + 23);
+    });
+    for (const [ax, ay, bx, by] of walls) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#889da6';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'square';
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+    for (const { ax, ay, bx, by, radius } of map.fixed) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#687e8b';
+      ctx.lineWidth = radius * 2;
+      ctx.lineCap = 'round';
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+    for (const { line: [ax, ay, bx, by], label } of gates) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#7cd5aa';
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'butt';
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.font = 'bold 12px system-ui';
+      ctx.fillStyle = '#a6e9cb';
+      ctx.textAlign = 'center';
+      if (ay === by) ctx.fillText(label, (ax + bx) / 2, ay === wall ? ay - 8 : ay + 17);
+      else {
+        ctx.save();
+        ctx.translate(ax + (ax === wall ? -8 : 14), (ay + by) / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      }
+    }
+  }
+
   function draw() {
     if (observing) { drawObservation(ctx, round, layouts, camera, ui.heat.checked); return; }
     const { width, height, wall, door, buildBottom } = level;
     ctx.fillStyle = '#18232e';
     ctx.fillRect(0, 0, width, height);
-    if (level.corridor) {
+    if (level.map) drawMap();
+    else if (level.corridor) {
       const { top, bottom, buildLeft, buildRight } = level.corridor;
       ctx.fillStyle = '#293a49';
       ctx.fillRect(wall, top, width - wall * 2, bottom - top);
@@ -215,7 +281,7 @@
     }
     for (const person of round.people) {
       ctx.beginPath();
-      ctx.fillStyle = person.direction < 0 ? '#ee9b85' : person.speed > 90 ? '#addcf7' : '#7fb4df';
+      ctx.fillStyle = person.direction < 0 || person.group === 1 ? '#ee9b85' : person.speed > 90 ? '#addcf7' : '#7fb4df';
       ctx.arc(person.x, person.y, radius - .55, 0, Math.PI * 2);
       ctx.fill();
     }
@@ -330,7 +396,8 @@
   function selectTool(type) {
     selected = null;
     tool = type;
-    if (canRotate(tool)) ui.angle.value = tool === 'arrow' && !level.corridor ? -90 : 0;
+    if (canRotate(tool)) ui.angle.value = tool === 'arrow' && !level.corridor &&
+      (!level.map || level.map.exits[0].side === 'top') ? -90 : 0;
     message = tool ? '빈 곳에 놓으세요. 기존 구조물을 누르면 선택돼요.' : '구조물을 선택하거나 다시 실행하세요.';
   }
 
@@ -573,16 +640,17 @@
     latest = saved?.latest ?? null;
     const corridor = Boolean(level.corridor);
     selected = tool = drag = pointer = trayDrag = orbit = null;
-    cursor = { x: 360, y: corridor ? 230 : 105 };
-    ui['stage-number'].textContent = corridor ? '스테이지 2' : '스테이지 1';
-    ui['stage-name'].textContent = corridor ? '양방향 통로' : '좁은 출구';
-    ui['stage-instruction'].textContent = corridor ? '마주 오는 두 흐름에 각각 지나갈 공간을 만들어 주세요.' : '구조물을 배치해 출구 앞의 병목을 풀어보세요.';
-    ui['camera-exit'].textContent = corridor ? '통로 중앙 보기' : '출구 보기';
-    ui['blue-legend'].textContent = corridor ? '왼쪽에서 출발' : '보행자';
+    cursor = { x: 360, y: corridor || level.map ? 230 : 105 };
+    const index = stages.findIndex(entry => entry.level === level);
+    ui['stage-number'].textContent = `스테이지 ${index + 1}`;
+    ui['stage-name'].textContent = stages[index].name;
+    ui['stage-instruction'].textContent = stages[index].instruction;
+    ui['camera-exit'].textContent = corridor || level.map ? '중앙 보기' : '출구 보기';
+    ui['blue-legend'].textContent = level.map?.groups[0].label ?? (corridor ? '왼쪽에서 출발' : '보행자');
+    ui['orange-legend'].textContent = level.map?.groups[1].label ?? '오른쪽에서 출발';
     ready('구조물을 바로 놓거나, 빈 지도에서 실행해 보세요.');
   }
-  ui['exit-stage'].addEventListener('click', () => switchStage(stage));
-  ui['corridor-stage'].addEventListener('click', () => switchStage(corridorStage));
+  for (const entry of stages) ui[entry.button].addEventListener('click', () => switchStage(entry.level));
   ui['plan-view'].addEventListener('click', () => setView(false));
   ui['observation-view'].addEventListener('click', () => setView(true));
   ui['camera-left'].addEventListener('click', () => aimCamera(-Math.PI / 12, 0));

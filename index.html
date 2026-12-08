@@ -11,12 +11,15 @@
   <main>
     <section class="intro">
       <div><h1 id="stage-name">좁은 출구</h1><p id="stage-instruction">구조물을 배치해 출구 앞의 병목을 풀어보세요.</p></div>
-      <div class="goal"><span id="deadline">40초 안에</span> <strong>100명</strong></div>
+      <div class="goal"><span id="deadline">40초 안에</span> <strong id="target">100명</strong></div>
     </section>
     <nav class="stage-picker" aria-label="스테이지 선택">
       <strong>스테이지 선택</strong>
       <button id="exit-stage" type="button" aria-pressed="true">1 · 좁은 출구</button>
       <button id="corridor-stage" type="button" aria-pressed="false">2 · 양방향 통로</button>
+      <button id="merge-stage" type="button" aria-pressed="false">3 · 환승 Y자 합류</button>
+      <button id="plaza-stage" type="button" aria-pressed="false">4 · 엇갈리는 광장</button>
+      <button id="lobby-stage" type="button" aria-pressed="false">5 · 두 출구 로비</button>
     </nav>
     <div class="workspace">
       <section class="board" aria-label="시뮬레이션 지도">
@@ -42,7 +45,7 @@
             <button id="near-turn-right" type="button" aria-label="선택한 분리벽 오른쪽으로 15도 회전">↷</button>
           </div>
         </div>
-        <div class="legend"><span><i class="dot entrance"></i> <span id="blue-legend">보행자</span></span><span id="leftbound-legend" hidden><i class="dot leftbound"></i> 오른쪽에서 출발</span><span><i class="dot exit"></i> 출구</span><span><i class="dot fence"></i> 구조물</span><span><i class="dot arrow-key"></i> 유도 스티커</span><span id="heat-key" hidden><i class="dot heat"></i> 높은 혼잡</span></div>
+        <div class="legend"><span><i class="dot entrance"></i> <span id="blue-legend">보행자</span></span><span id="leftbound-legend" hidden><i class="dot leftbound"></i> <span id="orange-legend">오른쪽에서 출발</span></span><span><i class="dot exit"></i> 출구</span><span><i class="dot fence"></i> 구조물</span><span><i class="dot arrow-key"></i> 유도 스티커</span><span id="heat-key" hidden><i class="dot heat"></i> 높은 혼잡</span></div>
       </section>
       <aside class="controls" aria-label="실행과 결과">
         <section class="panel metrics">

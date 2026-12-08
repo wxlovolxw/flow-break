@@ -1,12 +1,12 @@
 function drawObservation(ctx, run, layouts, camera, heat) {
-  const { width, height, wall, door, corridor } = run.level;
+  const { width, height, wall, door, corridor, map } = run.level;
   const centerX = width / 2;
-  const centerY = camera.focus && !corridor ? wall + 76 : height / 2;
+  const centerY = camera.focus && !corridor && !map ? wall + 76 : height / 2;
   const cosine = Math.cos(camera.yaw);
   const sine = Math.sin(camera.yaw);
   const tilt = Math.sin(camera.pitch);
   const rise = Math.cos(camera.pitch);
-  const scale = .8 * camera.zoom;
+  const scale = .8 * camera.zoom * (camera.focus && map ? 1.15 : 1);
   const depth = (x, y) => (x - centerX) * sine + (y - centerY) * cosine;
   const project = (x, y, z = 0) => [
     width / 2 + ((x - centerX) * cosine - (y - centerY) * sine) * scale,
@@ -57,7 +57,23 @@ function drawObservation(ctx, run, layouts, camera, heat) {
   polygon(floor.map(([x, y]) => project(x, y)), '#34495a');
   for (let x = 48; x < width - wall; x += 36) line(project(x, top), project(x, bottom), '#405567', .8);
   for (let y = top + 24; y < bottom; y += 36) line(project(wall, y), project(width - wall, y), '#405567', .8);
-  if (corridor) {
+  const mapLayout = map && mapEdges(run.level);
+  if (mapLayout) {
+    map.groups.forEach((group, index) => {
+      const { x, y } = group;
+      const right = x + (group.columns - 1) * spawnSpacing + 13;
+      const bottom = y + (Math.ceil(group.count / group.columns) - 1) * spawnSpacing + 13;
+      const zone = [[x - 10, y - 10], [right, y - 10], [right, bottom], [x - 10, bottom]];
+      polygon(zone.map(([a, b]) => project(a, b)), index ? '#624a4b' : '#365467');
+    });
+    for (const { line: [ax, ay, bx, by], label } of mapLayout.gates) {
+      line(project(ax, ay), project(bx, by), '#7cd5aa', 8);
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#a6e9cb';
+      ctx.fillText(label, ...project((ax + bx) / 2, (ay + by) / 2, 14));
+    }
+  } else if (corridor) {
     for (const x of [wall, width - wall]) line(project(x, top + 6), project(x, bottom - 6), '#7cd5aa', 6);
   } else {
     polygon([[door.left, 5], [door.right, 5], [door.right, wall + 5], [door.left, wall + 5]].map(([x, y]) => project(x, y)), '#7cd5aa');
@@ -75,17 +91,19 @@ function drawObservation(ctx, run, layouts, camera, heat) {
   for (const object of layouts) {
     if (object.type === 'arrow') polygon(arrowPoints(object).map(([x, y]) => project(x, y, .3)), '#b8df87');
   }
-  const boundary = corridor ? [[wall, top, width - wall, top], [wall, bottom, width - wall, bottom]] : [
+  const boundary = mapLayout?.walls ?? (corridor ? [[wall, top, width - wall, top], [wall, bottom, width - wall, bottom]] : [
     [wall, wall, door.left, wall], [door.right, wall, width - wall, wall],
     [wall, wall, wall, height - wall], [width - wall, wall, width - wall, height - wall],
     [wall, height - wall, width - wall, height - wall],
-  ];
-  for (const [ax, ay, bx, by] of boundary) {
+  ]);
+  const beams = [...boundary.map(([ax, ay, bx, by]) => ({ ax, ay, bx, by, thickness: 8 })),
+    ...(map?.fixed ?? []).map(item => ({ ...item, thickness: item.radius * 2 }))];
+  for (const { ax, ay, bx, by, thickness } of beams) {
     const pieces = Math.ceil(Math.hypot(bx - ax, by - ay) / 48);
     for (let i = 0; i < pieces; i++) {
       const x = ax + (bx - ax) * i / pieces, y = ay + (by - ay) * i / pieces;
       const u = ax + (bx - ax) * (i + 1) / pieces, v = ay + (by - ay) * (i + 1) / pieces;
-      render.push({ depth: depth((x + u) / 2, (y + v) / 2), paint: () => beam(x, y, u, v, 8, 25, '#9badb4', '#607787') });
+      render.push({ depth: depth((x + u) / 2, (y + v) / 2), paint: () => beam(x, y, u, v, thickness, 25, '#9badb4', '#607787') });
     }
   }
   for (const object of layouts) {
@@ -112,7 +130,7 @@ function drawObservation(ctx, run, layouts, camera, heat) {
     const sideY = pace > 1 ? vx / pace : 0;
     const stride = Math.sin(run.ticks * .28 + person.id) * Math.min(3.5, pace / 24);
     const upset = person.blockedFor >= 1.6 && person.id % 4 === 0;
-    const coat = person.direction < 0
+    const coat = person.direction < 0 || person.group === 1
       ? (upset ? '#df795e' : '#ee9b85')
       : (upset ? '#e89472' : person.id % 3 ? '#8ab9df' : '#badbd6');
     circle(project(x, y), 5.4, '#14243588', tilt);

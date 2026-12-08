@@ -27,6 +27,28 @@ function arrowPoints(object) {
     .map(([x, y]) => [object.x + cosine * x - sine * y, object.y + sine * x + cosine * y]);
 }
 
+function mapEdges(level) {
+  const { wall, width, height, map } = level;
+  const walls = [], gates = [];
+  for (const [side, position, end, vertical] of [
+    ['top', wall, width - wall, false], ['bottom', height - wall, width - wall, false],
+    ['left', wall, height - wall, true], ['right', width - wall, height - wall, true],
+  ]) {
+    const line = (from, to) => vertical ? [position, from, position, to] : [from, position, to, position];
+    let edge = wall;
+    const exits = map.exits.filter(exit => exit.side === side).sort((a, b) => a.from - b.from);
+    for (const exit of exits) {
+      if (edge < exit.from) walls.push(line(edge, exit.from));
+      gates.push({ line: line(exit.from, exit.to), label: exit.label });
+      edge = exit.to;
+    }
+    if (edge < end) walls.push(line(edge, end));
+  }
+  return { walls, gates };
+}
+
+const spawnSpacing = 16;
+
 function validObject(level, object, others) {
   if (object.type === 'wall' && object.length !== undefined &&
       (!Number.isFinite(object.length) || object.length < wallLength.min || object.length > wallLength.max)) return false;
@@ -39,10 +61,19 @@ function validObject(level, object, others) {
   const bottom = corridor ? corridor.bottom - 2 : level.buildBottom;
   if (Math.min(line.ax, line.bx) - pad < left || Math.max(line.ax, line.bx) + pad > right ||
       Math.min(line.ay, line.by) - pad < top || Math.max(line.ay, line.by) + pad > bottom) return false;
-  for (const other of others) {
+  const obstacles = [...(level.map?.fixed ?? []), ...others.map(segment)];
+  const intervals = Math.max(1, Math.ceil(Math.hypot(line.bx - line.ax, line.by - line.ay) / 2));
+  for (const group of level.map?.groups ?? []) {
+    const right = group.x + (group.columns - 1) * spawnSpacing + 3;
+    const bottom = group.y + (Math.ceil(group.count / group.columns) - 1) * spawnSpacing + 3;
+    for (let i = 0; i <= intervals; i++) {
+      const x = line.ax + (line.bx - line.ax) * i / intervals;
+      const y = line.ay + (line.by - line.ay) * i / intervals;
+      if (Math.hypot(x - clamp(x, group.x, right), y - clamp(y, group.y, bottom)) < pad + radius) return false;
+    }
+  }
+  for (const obstacle of obstacles) {
     // Sample each axis at intervals smaller than either structure's thickness.
-    const obstacle = segment(other);
-    const intervals = Math.max(1, Math.ceil(Math.hypot(line.bx - line.ax, line.by - line.ay) / 2));
     for (let i = 0; i <= intervals; i++) {
       const x = line.ax + (line.bx - line.ax) * i / intervals;
       const y = line.ay + (line.by - line.ay) * i / intervals;
@@ -74,14 +105,43 @@ function startCrowd(level, objects = []) {
       person.y = level.corridor.top + 20 + offset % 7 * 22 + person.y % 3;
     }
   }
-  return {
-    level, people, obstacles: objects.filter(object => object.type !== 'arrow').map(segment),
+  const run = {
+    level, people, obstacles: [...(level.map?.fixed ?? []), ...objects.filter(object => object.type !== 'arrow').map(segment)],
     signs: objects.filter(object => object.type === 'arrow').map(object => ({
       x: object.x, y: object.y, dx: Math.cos(object.angle), dy: Math.sin(object.angle),
     })),
     ticks: 0, count: 0, rightbound: 0, leftbound: 0, lastExitTick: 0, atDeadline: null, finished: null,
   };
+  if (level.map) {
+    run.groupArrivals = level.map.groups.map(() => 0);
+    run.exitArrivals = level.map.exits.map(() => 0);
+    run.fields = [];
+    let id = 0;
+    level.map.groups.forEach((group, index) => {
+      for (let i = 0; i < group.count; i++) {
+        const person = people[id++];
+        person.x = group.x + i % group.columns * spawnSpacing + random() * 3;
+        person.y = group.y + Math.floor(i / group.columns) * spawnSpacing + random() * 3;
+        person.group = index;
+        person.exit = group.exit ?? chooseExit(person, run);
+      }
+    });
+  }
+  return run;
 }
+
+function exitPoint(level, exit, along, depth = 0) {
+  const { wall, width, height } = level;
+  if (exit.side === 'right') return { x: width - wall - depth, y: along };
+  if (exit.side === 'left') return { x: wall + depth, y: along };
+  if (exit.side === 'bottom') return { x: along, y: height - wall - depth };
+  return { x: along, y: wall + depth };
+}
+
+const verticalExit = exit => exit.side === 'left' || exit.side === 'right';
+const acrossExit = (person, exit) => verticalExit(exit) ? person.y : person.x;
+const withinExit = (person, exit) => acrossExit(person, exit) >= exit.from + radius &&
+  acrossExit(person, exit) <= exit.to - radius;
 
 function constrain(person, run) {
   const { level, obstacles } = run;
@@ -95,6 +155,16 @@ function constrain(person, run) {
       person.x = foot.x + (distance ? dx / distance : Math.sign(person.preference)) * clearance;
       person.y = foot.y + (distance ? dy / distance : 0) * clearance;
     }
+  }
+  if (level.map) {
+    const exit = level.map.exits[person.exit];
+    const open = withinExit(person, exit);
+    const edge = level.wall + radius;
+    person.x = clamp(person.x, open && exit.side === 'left' ? -radius : edge,
+      open && exit.side === 'right' ? level.width + radius : level.width - edge);
+    person.y = clamp(person.y, open && exit.side === 'top' ? -radius : edge,
+      open && exit.side === 'bottom' ? level.height + radius : level.height - edge);
+    return;
   }
   if (level.corridor) {
     person.y = clamp(person.y, level.corridor.top + radius, level.corridor.bottom - radius);
@@ -126,7 +196,7 @@ function clearPath(a, b, run) {
   return true;
 }
 
-function escapeField(run) {
+function escapeField(run, exit) {
   const { level } = run;
   const step = 8;
   const edge = level.wall + radius;
@@ -136,11 +206,16 @@ function escapeField(run) {
     x: edge + (i % width) * step, y: edge + Math.floor(i / width) * step,
   }));
   const next = new Int32Array(points.length).fill(-1);
+  const distance = new Uint16Array(points.length);
   const free = points.map(p => openPoint(p.x, p.y, run, .8));
   const queue = [];
-  for (let i = 0; i < width; i++) {
+  for (let i = 0; i < points.length; i++) {
     const p = points[i];
-    if (free[i] && p.x >= level.door.left + radius && p.x <= level.door.right - radius) {
+    const atBoundary = exit?.side === 'right' ? i % width === width - 1
+      : exit?.side === 'left' ? i % width === 0
+      : exit?.side === 'bottom' ? i >= width * (height - 1) : i < width;
+    const inMouth = exit ? withinExit(p, exit) : p.x >= level.door.left + radius && p.x <= level.door.right - radius;
+    if (free[i] && atBoundary && inMouth) {
       next[i] = i;
       queue.push(i);
     }
@@ -153,14 +228,46 @@ function escapeField(run) {
           Math.hypot(points[cell].x - points[neighbor].x, points[cell].y - points[neighbor].y) > step ||
           !clearPath(points[cell], points[neighbor], run)) continue;
       next[neighbor] = cell;
+      distance[neighbor] = distance[cell] + step;
       queue.push(neighbor);
     }
   }
-  return { points, next };
+  return { points, next, distance, width, height, step, edge };
 }
 
-function escapeRoute(person, run) {
-  const { points, next } = run.escapeField ??= escapeField(run);
+function mapField(run, index) {
+  return run.fields[index] ??= escapeField(run, run.level.map.exits[index]);
+}
+
+function chooseExit(person, run) {
+  const { level } = run;
+  let best = Infinity;
+  let selected = 0;
+  level.map.exits.forEach((exit, index) => {
+    const mouth = exitPoint(level, exit, (exit.from + exit.to) / 2, radius);
+    const dx = mouth.x - person.x, dy = mouth.y - person.y;
+    const direct = Math.hypot(dx, dy) || 1;
+    let cost = direct + (index === 0 ? 0 : 62);
+    if (run.obstacles.length && !clearPath(person, mouth, run)) {
+      const field = mapField(run, index);
+      const column = clamp(Math.round((person.x - field.edge) / field.step), 0, field.width - 1);
+      const row = clamp(Math.round((person.y - field.edge) / field.step), 0, field.height - 1);
+      const cell = row * field.width + column;
+      cost += field.next[cell] === -1 ? 300 : Math.max(45, field.distance[cell] - direct);
+    }
+    for (const sign of run.signs) {
+      const nearby = Math.max(0, 1 - Math.hypot(sign.x - person.x, sign.y - person.y) / 125);
+      const alignment = (dx * sign.dx + dy * sign.dy) / direct;
+      if (alignment > .45) cost -= nearby * (alignment - .45) * 220;
+    }
+    if (index === person.exit) cost -= 22;
+    if (cost < best) { best = cost; selected = index; }
+  });
+  return selected;
+}
+
+function escapeRoute(person, run, exit) {
+  const { points, next } = exit ? mapField(run, person.exit) : (run.escapeField ??= escapeField(run));
   let start = -1;
   let best = Infinity;
   for (let i = 0; i < points.length; i++) {
@@ -181,8 +288,33 @@ function escapeRoute(person, run) {
     cell = next[look];
   }
   if (path.at(-1) !== points[cell]) path.push(points[cell]);
-  path.push({ x: points[cell].x, y: -14 });
+  path.push(exit ? exitPoint(run.level, exit, acrossExit(points[cell], exit), -14) : { x: points[cell].x, y: -14 });
   return path;
+}
+
+function mappedTarget(person, run) {
+  const { level } = run;
+  const stagger = run.ticks % 45 === person.id % 45;
+  if (level.map.chooseExit && stagger && person.y > 128 && (run.signs.length || person.pressure > .48)) {
+    const next = chooseExit(person, run);
+    if (next !== person.exit) { person.exit = next; person.route = null; }
+  }
+  const exit = level.map.exits[person.exit];
+  const along = (exit.from + exit.to) / 2 + person.preference * (exit.to - exit.from - 2 * radius) * .43;
+  const mouth = exitPoint(level, exit, along, radius);
+  const outside = exitPoint(level, exit, along, -14);
+  if (stagger && run.obstacles.length && openPoint(person.x, person.y, run, -.02)) {
+    const moved = person.lastPosition ? Math.hypot(person.x - person.lastPosition.x, person.y - person.lastPosition.y) : Infinity;
+    if (moved < 20 && !clearPath(person, mouth, run)) person.route = escapeRoute(person, run, exit) ?? person.route;
+    else if (person.route && clearPath(person, mouth, run)) person.route = null;
+    person.lastPosition = { x: person.x, y: person.y };
+  }
+  if (person.route?.length > 1) {
+    const [first, next] = person.route;
+    const gap = Math.hypot(first.x - person.x, first.y - person.y);
+    if (gap < 3 || (gap < 14 && clearPath(person, next, run))) person.route.shift();
+  }
+  return person.route?.[0] ?? outside;
 }
 
 function advance(run) {
@@ -192,7 +324,7 @@ function advance(run) {
   const center = level.door ? (level.door.left + level.door.right) / 2 : 0;
   for (const person of people) {
     const exitX = center + person.preference * 10;
-    if (!level.corridor && run.obstacles.length && run.ticks % 84 === person.id % 84) {
+    if (!level.map && !level.corridor && run.obstacles.length && run.ticks % 84 === person.id % 84) {
       const mouth = { x: exitX, y: level.wall + radius };
       const moved = person.lastPosition ? Math.hypot(person.x - person.lastPosition.x, person.y - person.lastPosition.y) : Infinity;
       const stalled = person.pressure < .26 || run.ticks - run.lastExitTick > 168;
@@ -205,13 +337,13 @@ function advance(run) {
       }
       person.lastPosition = { x: person.x, y: person.y };
     }
-    if (person.route?.length > 1) {
+    if (!level.map && person.route?.length > 1) {
       const [first, second] = person.route;
       const gap = Math.hypot(first.x - person.x, first.y - person.y);
       if (gap < 3 || (second.y >= level.wall + radius && gap < 14 && clearPath(person, second, run))) person.route.shift();
     }
     const inDoor = person.y < level.wall + radius;
-    const target = level.corridor
+    const target = level.map ? mappedTarget(person, run) : level.corridor
       ? { x: person.x + person.direction * 140, y: (level.corridor.top + level.corridor.bottom) / 2 + 14 * person.direction + 42 * person.preference }
       : inDoor ? { x: person.x, y: -14 } : person.route?.[0] ?? { x: exitX, y: -14 };
     const dx = target.x - person.x;
@@ -259,6 +391,20 @@ function advance(run) {
     }
     for (const obstacle of run.obstacles) {
       if (person.route) break;
+      if (level.map) {
+        const foot = nearest(person.x + ax * 15, person.y + ay * 15, obstacle);
+        const ox = person.x - foot.x, oy = person.y - foot.y;
+        const gap = Math.hypot(ox, oy);
+        const range = obstacle.radius + 24;
+        if (gap < range && ox * ax + oy * ay < 4) {
+          const side = Math.sign(oy * ax - ox * ay) || Math.sign(person.preference);
+          const weight = side * (1 - gap / range) * 3.2;
+          const forwardX = ax;
+          ax -= ay * weight;
+          ay += forwardX * weight;
+        }
+        continue;
+      }
       if (level.corridor) {
         const ahead = person.x + person.direction * 15;
         const foot = nearest(ahead, person.y, obstacle);
@@ -321,7 +467,18 @@ function advance(run) {
     person.blockedFor = person.pressure > .5 && dx * dx + dy * dy < .28 ** 2
       ? Math.min(3, person.blockedFor + dt) : Math.max(0, person.blockedFor - dt * 4);
   }
-  if (level.corridor) {
+  if (level.map) {
+    run.people = people.filter(person => {
+      const exit = level.map.exits[person.exit];
+      const gate = exitPoint(level, exit, 0, -radius);
+      const passed = exit.side === 'top' ? person.y <= gate.y : exit.side === 'bottom' ? person.y >= gate.y
+        : exit.side === 'left' ? person.x <= gate.x : person.x >= gate.x;
+      if (!passed || !withinExit(person, exit)) return true;
+      run.groupArrivals[person.group]++;
+      run.exitArrivals[person.exit]++;
+      return false;
+    });
+  } else if (level.corridor) {
     run.people = people.filter(person => {
       if (person.direction > 0 && person.x >= level.width - level.wall + radius) { run.rightbound++; return false; }
       if (person.direction < 0 && person.x <= level.wall - radius) { run.leftbound++; return false; }
@@ -337,4 +494,4 @@ function advance(run) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { advance, arrowPoints, dt, geometry, radius, segment, startCrowd, validObject };
+if (typeof module !== 'undefined') module.exports = { advance, arrowPoints, dt, geometry, mapEdges, radius, segment, startCrowd, validObject };
