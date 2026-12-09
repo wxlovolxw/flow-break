@@ -125,6 +125,29 @@ test('rotated walls affect shape and invalid placements are rejected', () => {
   assert.equal(validObject(stage, { ...long, length: 151 }, []), false);
 });
 
+test('pillar thickness changes placement clearance and pedestrian collisions', () => {
+  const standard = pillar(300, 150);
+  const thick = { ...standard, radius: 32 };
+  const neighbor = pillar(345, 150);
+  assert.equal(segment(standard).radius, 20);
+  assert.equal(validObject(stage, standard, [neighbor]), true);
+  assert.equal(validObject(stage, thick, [neighbor]), false);
+  assert.equal(validObject(stage, { ...standard, x: 52 }, []), true);
+  assert.equal(validObject(stage, { ...thick, x: 52 }, []), false);
+  assert.equal(validObject(stage, { ...standard, radius: NaN }, []), false);
+  for (const object of [standard, thick]) {
+    const run = startCrowd(stage, [object]);
+    const person = run.people[0];
+    run.people = [person];
+    Object.assign(person, { x: 331, y: 150 });
+    advance(run);
+    assert.equal(run.obstacles[0].radius, segment(object).radius);
+    const gap = Math.hypot(person.x - object.x, person.y - object.y);
+    if (object === thick) assert.ok(gap >= 38 - 1e-9);
+    else assert.ok(gap < 32);
+  }
+});
+
 test('mapped stages have generous deadlines and pedestrians leave only through their chosen exits', () => {
   for (const level of [mergeStage, lobbyStage]) {
     const run = startCrowd(level);

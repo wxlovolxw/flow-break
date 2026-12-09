@@ -37,11 +37,13 @@
         </div>
         <div class="map-frame">
           <canvas id="map" width="760" height="460" tabindex="0" aria-label="이동과 설치 지도. 방향키로 위치를 바꾸고 Enter로 배치합니다."></canvas>
-          <div id="wall-tools" class="wall-tools" hidden aria-label="선택한 분리벽 조절">
+          <div id="wall-tools" class="wall-tools" hidden role="group" aria-label="선택한 구조물 조절">
             <button id="wall-shorter" type="button" aria-label="분리벽 짧게">짧게</button>
             <button id="wall-longer" type="button" aria-label="분리벽 길게">길게</button>
             <button id="near-turn-left" type="button" aria-label="선택한 분리벽 왼쪽으로 15도 회전">↶</button>
             <button id="near-turn-right" type="button" aria-label="선택한 분리벽 오른쪽으로 15도 회전">↷</button>
+            <button id="pillar-thinner" type="button" aria-label="선택한 원형 기둥 가늘게" hidden>가늘게</button>
+            <button id="pillar-thicker" type="button" aria-label="선택한 원형 기둥 굵게" hidden>굵게</button>
           </div>
         </div>
         <div class="legend"><span><i class="dot entrance"></i> <span id="blue-legend">보행자</span></span><span id="leftbound-legend" hidden><i class="dot leftbound"></i> <span id="orange-legend">오른쪽에서 출발</span></span><span><i class="dot exit"></i> 출구</span><span><i class="dot fence"></i> 구조물</span><span><i class="dot arrow-key"></i> 유도 스티커</span><span id="heat-key" hidden><i class="dot heat"></i> 높은 혼잡</span></div>

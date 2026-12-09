@@ -3,13 +3,15 @@ const radius = 6;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const geometry = { pillar: { half: 0, radius: 20 }, wall: { half: 34, radius: 7 }, arrow: { half: 17, radius: 8 } };
 const wallLength = { min: 30, max: 150 };
+const pillarRadius = { min: 12, max: 36, step: 4 };
 
 function segment(object) {
   const shape = geometry[object.type];
   const half = object.type === 'wall' ? (object.length ?? shape.half * 2) / 2 : shape.half;
   const dx = Math.cos(object.angle) * half;
   const dy = Math.sin(object.angle) * half;
-  return { ax: object.x - dx, ay: object.y - dy, bx: object.x + dx, by: object.y + dy, radius: shape.radius };
+  const thickness = object.type === 'pillar' ? (object.radius ?? shape.radius) : shape.radius;
+  return { ax: object.x - dx, ay: object.y - dy, bx: object.x + dx, by: object.y + dy, radius: thickness };
 }
 
 function nearest(x, y, line) {
@@ -72,6 +74,8 @@ const spawnSpacing = 16;
 function validObject(level, object, others) {
   if (object.type === 'wall' && object.length !== undefined &&
       (!Number.isFinite(object.length) || object.length < wallLength.min || object.length > wallLength.max)) return false;
+  if (object.type === 'pillar' && object.radius !== undefined &&
+      (!Number.isFinite(object.radius) || object.radius < pillarRadius.min || object.radius > pillarRadius.max)) return false;
   const line = segment(object);
   const pad = line.radius + 2;
   const corridor = level.corridor;
@@ -522,4 +526,4 @@ function advance(run) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { advance, arrowPoints, dt, geometry, mapEdges, radius, segment, startCrowd, validObject };
+if (typeof module !== 'undefined') module.exports = { advance, arrowPoints, dt, geometry, mapEdges, pillarRadius, radius, segment, startCrowd, validObject };

@@ -77,15 +77,25 @@
     ui['speed-normal'].setAttribute('aria-pressed', String(playback === 1));
     ui['speed-fast'].setAttribute('aria-pressed', String(playback === 2));
     canvas.classList.toggle('observing', observing);
-    ui['wall-tools'].hidden = !editing() || selected?.type !== 'wall' || Boolean(drag);
+    const wallSelected = selected?.type === 'wall';
+    const pillarSelected = selected?.type === 'pillar';
+    ui['wall-tools'].hidden = !editing() || (!wallSelected && !pillarSelected) || Boolean(drag);
     if (!ui['wall-tools'].hidden) {
-      ui['wall-shorter'].disabled = wallSize(selected) <= wallLength.min;
-      ui['wall-longer'].disabled = wallSize(selected) >= wallLength.max;
+      for (const id of ['wall-shorter', 'wall-longer', 'near-turn-left', 'near-turn-right']) ui[id].hidden = !wallSelected;
+      ui['pillar-thinner'].hidden = ui['pillar-thicker'].hidden = !pillarSelected;
       const line = segment(selected);
-      const top = Math.min(line.ay, line.by);
+      if (wallSelected) {
+        ui['wall-shorter'].disabled = wallSize(selected) <= wallLength.min;
+        ui['wall-longer'].disabled = wallSize(selected) >= wallLength.max;
+      } else {
+        ui['pillar-thinner'].disabled = line.radius <= pillarRadius.min;
+        ui['pillar-thicker'].disabled = line.radius >= pillarRadius.max;
+      }
+      const top = Math.min(line.ay, line.by) - (pillarSelected ? line.radius : 0);
+      const bottom = Math.max(line.ay, line.by) + (pillarSelected ? line.radius : 0);
       const below = top < 110;
       ui['wall-tools'].style.left = `${clamp(selected.x / level.width * 100, 24, 76)}%`;
-      ui['wall-tools'].style.top = `${(below ? Math.max(line.ay, line.by) + 24 : top - 24) / level.height * 100}%`;
+      ui['wall-tools'].style.top = `${(below ? bottom + 24 : top - 24) / level.height * 100}%`;
       ui['wall-tools'].classList.toggle('below', below);
     }
     ui.degrees.textContent = `${ui.angle.value}°`;
@@ -135,6 +145,11 @@
     } else if (object.type === 'pillar') {
       ctx.arc(object.x, object.y, line.radius, 0, Math.PI * 2);
       ctx.fill();
+      if (object === selected) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fff0cb';
+        ctx.stroke();
+      }
     } else {
       ctx.moveTo(line.ax, line.ay);
       ctx.lineTo(line.bx, line.by);
@@ -376,6 +391,21 @@
     ready('분리벽 길이를 바꿨어요.');
   }
 
+  function updatePillarSize(delta) {
+    if (!editing() || selected?.type !== 'pillar') return;
+    const current = segment(selected).radius;
+    const radius = clamp(current + delta, pillarRadius.min, pillarRadius.max);
+    if (radius === current) return;
+    if (!allowed({ ...selected, radius }, selected)) {
+      message = '이만큼 굵어지면 벽, 다른 구조물 또는 출발 구역과 겹쳐요.';
+      refresh();
+      return;
+    }
+    history.push(snapshot());
+    selected.radius = radius;
+    ready('원형 기둥 굵기를 바꿨어요.');
+  }
+
   function undo() {
     if (!editing() || !history.length) return;
     layouts.splice(0, layouts.length, ...history.pop());
@@ -395,7 +425,12 @@
     layouts.push(object);
     selected = object;
     tool = null;
-    ready(object.type === 'arrow' ? '스티커를 붙였어요. 방향을 뒤집거나 실행해 보세요.' : '구조물을 배치했어요. 드래그해 옮기거나 실행할 수 있어요.');
+    const placed = {
+      arrow: '스티커를 붙였어요. 방향을 뒤집거나 실행해 보세요.',
+      pillar: '기둥을 배치했어요. 가늘게·굵게 버튼으로 굵기를 바꿀 수 있어요.',
+      wall: '구조물을 배치했어요. 드래그해 옮기거나 실행할 수 있어요.',
+    };
+    ready(placed[object.type]);
   }
 
   function selectTool(type) {
@@ -682,6 +717,8 @@
   }, { passive: false });
   ui['wall-shorter'].addEventListener('click', () => updateWallSize(-16));
   ui['wall-longer'].addEventListener('click', () => updateWallSize(16));
+  ui['pillar-thinner'].addEventListener('click', () => updatePillarSize(-pillarRadius.step));
+  ui['pillar-thicker'].addEventListener('click', () => updatePillarSize(pillarRadius.step));
   ui['speed-normal'].addEventListener('click', () => { playback = 1; sync(); });
   ui['speed-fast'].addEventListener('click', () => { playback = 2; sync(); });
 
