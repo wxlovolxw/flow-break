@@ -35,16 +35,36 @@ function mapEdges(level) {
     ['left', wall, height - wall, true], ['right', width - wall, height - wall, true],
   ]) {
     const line = (from, to) => vertical ? [position, from, position, to] : [from, position, to, position];
-    let edge = wall;
     const exits = map.exits.filter(exit => exit.side === side).sort((a, b) => a.from - b.from);
-    for (const exit of exits) {
-      if (edge < exit.from) walls.push(line(edge, exit.from));
-      gates.push({ line: line(exit.from, exit.to), label: exit.label });
-      edge = exit.to;
+    const spans = map.outline ? map.outline.flatMap((a, i) => {
+      const b = map.outline[(i + 1) % map.outline.length];
+      const axis = vertical ? 0 : 1;
+      if (a[axis] !== position || b[axis] !== position) return [];
+      return [[Math.min(a[1 - axis], b[1 - axis]), Math.max(a[1 - axis], b[1 - axis])]];
+    }) : [[wall, end]];
+    for (const [start, end] of spans) {
+      let edge = start;
+      for (const exit of exits) {
+        if (exit.to <= start || exit.from >= end) continue;
+        if (edge < exit.from) walls.push(line(edge, exit.from));
+        edge = Math.min(end, exit.to);
+      }
+      if (edge < end) walls.push(line(edge, end));
     }
-    if (edge < end) walls.push(line(edge, end));
+    for (const exit of exits) {
+      gates.push({ line: line(exit.from, exit.to), label: exit.label });
+    }
   }
   return { walls, gates };
+}
+
+function onFloor(x, y, outline) {
+  let inside = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [ax, ay] = outline[i], [bx, by] = outline[j];
+    if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
+  }
+  return inside;
 }
 
 const spawnSpacing = 16;
@@ -63,6 +83,13 @@ function validObject(level, object, others) {
       Math.min(line.ay, line.by) - pad < top || Math.max(line.ay, line.by) + pad > bottom) return false;
   const obstacles = [...(level.map?.fixed ?? []), ...others.map(segment)];
   const intervals = Math.max(1, Math.ceil(Math.hypot(line.bx - line.ax, line.by - line.ay) / 2));
+  if (level.map?.outline) {
+    for (let i = 0; i <= intervals; i++) {
+      const x = line.ax + (line.bx - line.ax) * i / intervals;
+      const y = line.ay + (line.by - line.ay) * i / intervals;
+      if (!onFloor(x, y, level.map.outline)) return false;
+    }
+  }
   for (const group of level.map?.groups ?? []) {
     const right = group.x + (group.columns - 1) * spawnSpacing + 3;
     const bottom = group.y + (Math.ceil(group.count / group.columns) - 1) * spawnSpacing + 3;
@@ -181,6 +208,7 @@ function openPoint(x, y, run, padding = 0) {
   const { level } = run;
   if (x < level.wall + radius || x > level.width - level.wall - radius ||
       y < level.wall + radius || y > level.height - level.wall - radius) return false;
+  if (level.map?.outline && !onFloor(x, y, level.map.outline)) return false;
   return run.obstacles.every(line => {
     const foot = nearest(x, y, line);
     return Math.hypot(x - foot.x, y - foot.y) >= line.radius + radius + padding;
@@ -247,7 +275,7 @@ function chooseExit(person, run) {
     const mouth = exitPoint(level, exit, (exit.from + exit.to) / 2, radius);
     const dx = mouth.x - person.x, dy = mouth.y - person.y;
     const direct = Math.hypot(dx, dy) || 1;
-    let cost = direct + (index === 0 ? 0 : 62);
+    let cost = direct + (index === 0 ? 0 : 23);
     if (run.obstacles.length && !clearPath(person, mouth, run)) {
       const field = mapField(run, index);
       const column = clamp(Math.round((person.x - field.edge) / field.step), 0, field.width - 1);

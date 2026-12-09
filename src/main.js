@@ -5,9 +5,8 @@
   const stages = [
     { level: stage, button: 'exit-stage', name: '좁은 출구', instruction: '구조물을 배치해 출구 앞의 병목을 풀어보세요.' },
     { level: corridorStage, button: 'corridor-stage', name: '양방향 통로', instruction: '마주 오는 두 흐름에 각각 지나갈 공간을 만들어 주세요.' },
-    { level: mergeStage, button: 'merge-stage', name: '환승 Y자 합류', instruction: '왼쪽과 위쪽에서 온 두 무리가 한 통로로 매끄럽게 합류하도록 해보세요.' },
-    { level: plazaStage, button: 'plaza-stage', name: '엇갈리는 광장', instruction: '동쪽행과 북쪽행이 광장 한가운데에서 덜 엉키도록 해보세요.' },
-    { level: lobbyStage, button: 'lobby-stage', name: '두 출구 로비', instruction: '가까운 출구 A에 모이는 사람들을 출구 B로 분산해 보세요.' },
+    { level: mergeStage, button: 'merge-stage', name: '환승 Y자 합류', instruction: '위아래 대칭 통로에서 온 두 무리가 한 통로로 매끄럽게 합류하도록 해보세요.' },
+    { level: lobbyStage, button: 'lobby-stage', name: '두 출구 로비', instruction: '한 대기 구역에서 출발한 보행자가 두 출구로 나뉘도록 유도해 보세요.' },
   ];
   let layouts = [];
   let history = [];
@@ -44,7 +43,7 @@
   const editing = () => !observing && (phase === 'ready' || phase === 'done');
   const structureTypes = Object.keys(geometry);
   const canRotate = type => type === 'wall' || type === 'arrow';
-  const arrowLimit = 4;
+  const arrowLimit = 8;
   const arrowCount = () => layouts.filter(object => object.type === 'arrow').length;
   const canPlace = type => editing() && (type === 'arrow' ? arrowCount() < arrowLimit : layouts.length - arrowCount() < level.limit);
   const seconds = value => `${value.toFixed(1)}초`;
@@ -94,7 +93,8 @@
       ui[entry.button].setAttribute('aria-pressed', String(entry.level === level));
       ui[entry.button].disabled = phase === 'running' || phase === 'paused';
     }
-    ui['leftbound-legend'].hidden = ui['direction-counts'].hidden = !corridor && !level.map;
+    ui['leftbound-legend'].hidden = !corridor && !level.map?.groups[1];
+    ui['direction-counts'].hidden = !corridor && !level.map;
     if (corridor) ui['direction-counts'].textContent = `오른쪽 출구 ${round.rightbound} / 50 · 왼쪽 출구 ${round.leftbound} / 50`;
     if (level.map) {
       ui['direction-counts'].textContent = level.map.chooseExit
@@ -146,7 +146,12 @@
     const { width, height, wall, map } = level;
     const { walls, gates } = mapEdges(level);
     ctx.fillStyle = '#293a49';
-    ctx.fillRect(wall, wall, width - 2 * wall, height - 2 * wall);
+    if (map.outline) {
+      ctx.beginPath();
+      map.outline.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      ctx.closePath();
+      ctx.fill();
+    } else ctx.fillRect(wall, wall, width - 2 * wall, height - 2 * wall);
     map.groups.forEach((group, index) => {
       ctx.fillStyle = index ? '#624a4b' : '#365467';
       ctx.fillRect(group.x - 10, group.y - 10, (group.columns - 1) * spawnSpacing + 23,
@@ -640,14 +645,14 @@
     latest = saved?.latest ?? null;
     const corridor = Boolean(level.corridor);
     selected = tool = drag = pointer = trayDrag = orbit = null;
-    cursor = { x: 360, y: corridor || level.map ? 230 : 105 };
+    cursor = level === mergeStage ? { x: 460, y: 230 } : { x: 360, y: corridor || level.map ? 230 : 105 };
     const index = stages.findIndex(entry => entry.level === level);
     ui['stage-number'].textContent = `스테이지 ${index + 1}`;
     ui['stage-name'].textContent = stages[index].name;
     ui['stage-instruction'].textContent = stages[index].instruction;
     ui['camera-exit'].textContent = corridor || level.map ? '중앙 보기' : '출구 보기';
     ui['blue-legend'].textContent = level.map?.groups[0].label ?? (corridor ? '왼쪽에서 출발' : '보행자');
-    ui['orange-legend'].textContent = level.map?.groups[1].label ?? '오른쪽에서 출발';
+    ui['orange-legend'].textContent = level.map?.groups[1]?.label ?? '오른쪽에서 출발';
     ready('구조물을 바로 놓거나, 빈 지도에서 실행해 보세요.');
   }
   for (const entry of stages) ui[entry.button].addEventListener('click', () => switchStage(entry.level));

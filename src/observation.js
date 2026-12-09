@@ -52,11 +52,14 @@ function drawObservation(ctx, run, layouts, camera, heat) {
   ctx.fillRect(0, 0, width, height);
   const top = corridor?.top ?? wall;
   const bottom = corridor?.bottom ?? (height - wall);
-  const floor = [[wall, top], [width - wall, top], [width - wall, bottom], [wall, bottom]];
+  const floor = map?.outline ?? [[wall, top], [width - wall, top], [width - wall, bottom], [wall, bottom]];
   polygon(floor.map(([x, y]) => project(x, y, -9)), '#111a24');
   polygon(floor.map(([x, y]) => project(x, y)), '#34495a');
+  ctx.save();
+  ctx.clip();
   for (let x = 48; x < width - wall; x += 36) line(project(x, top), project(x, bottom), '#405567', .8);
   for (let y = top + 24; y < bottom; y += 36) line(project(wall, y), project(width - wall, y), '#405567', .8);
+  ctx.restore();
   const mapLayout = map && mapEdges(run.level);
   if (mapLayout) {
     map.groups.forEach((group, index) => {

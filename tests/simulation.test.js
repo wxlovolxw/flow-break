@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { stage, corridorStage, mergeStage, plazaStage, lobbyStage } = require('../src/levels.js');
+const { stage, corridorStage, mergeStage, lobbyStage } = require('../src/levels.js');
 const { advance, radius, segment, startCrowd, validObject } = require('../src/simulation.js');
 
 const pillar = (x, y) => ({ type: 'pillar', x, y, angle: 0 });
@@ -125,8 +125,8 @@ test('rotated walls affect shape and invalid placements are rejected', () => {
   assert.equal(validObject(stage, { ...long, length: 151 }, []), false);
 });
 
-test('each new stage has a generous empty-map deadline and uses its assigned exits', () => {
-  for (const level of [mergeStage, plazaStage, lobbyStage]) {
+test('mapped stages have generous deadlines and pedestrians leave only through their chosen exits', () => {
+  for (const level of [mergeStage, lobbyStage]) {
     const run = startCrowd(level);
     while (run.finished === null && run.ticks < 3600) {
       const previous = run.people;
@@ -146,28 +146,51 @@ test('each new stage has a generous empty-map deadline and uses its assigned exi
     assert.deepEqual(run.groupArrivals, level.map.groups.map(group => group.count));
     assert.equal(run.atDeadline, level.people);
     assert.equal(level.seconds, Math.ceil(run.finished * 1.15 / 5) * 5);
+    if (level === lobbyStage) assert.ok(run.exitArrivals.every(count => count > 0));
   }
 });
 
-test('mapped stages reject placement over fixed walls and starting crowds', () => {
-  assert.equal(validObject(mergeStage, pillar(320, 106), []), false);
-  assert.equal(validObject(plazaStage, pillar(260, 111), []), false);
-  assert.equal(validObject(lobbyStage, { type: 'arrow', x: 405, y: 328, angle: 0 }, []), false);
+test('the Y branches are mirrored and feed the same junction at a similar time', () => {
+  const run = startCrowd(mergeStage);
+  const [top, bottom] = mergeStage.map.groups;
+  assert.equal(top.x, bottom.x);
+  assert.equal(top.columns, bottom.columns);
+  assert.equal(top.count, bottom.count);
+  const yCenters = run.groupArrivals.map((_, i) => {
+    const group = run.people.filter(person => person.group === i);
+    return group.reduce((sum, person) => sum + person.y, 0) / group.length;
+  });
+  assert.ok(Math.abs(yCenters[0] + yCenters[1] - mergeStage.height) < 1);
+  const first = [];
+  while (run.ticks < 600 && first.filter(Boolean).length < 2) {
+    advance(run);
+    for (const person of run.people) {
+      if (person.x >= 420) first[person.group] ??= run.ticks;
+    }
+  }
+  assert.ok(Math.abs(first[0] - first[1]) < 30);
 });
 
-test('layout changes can ease the merge, separate crossing flows, and use both lobby exits', () => {
+test('mapped stages reject placement over fixed walls, outside the Y, and over the shared waiting area', () => {
+  assert.equal(validObject(mergeStage, pillar(318, 209), []), false);
+  assert.equal(validObject(mergeStage, pillar(210, 230), []), false);
+  assert.equal(validObject(lobbyStage, { type: 'arrow', x: 405, y: 328, angle: 0 }, []), false);
+  assert.equal(lobbyStage.map.groups.length, 1);
+});
+
+test('stickers can ease the merge and redirect more of the shared crowd to lobby exit B', () => {
   const layouts = [
-    [mergeStage, { type: 'arrow', x: 434, y: 283, angle: 0 }],
-    [plazaStage, { type: 'wall', x: 242, y: 224, angle: Math.PI * 3 / 8 }],
+    [mergeStage, { type: 'arrow', x: 434, y: 186, angle: 0 }],
     [lobbyStage, { type: 'arrow', x: 449, y: 265, angle: -.85 }],
   ];
   for (const [level, piece] of layouts) {
     assert.ok(validObject(level, piece, []));
-    const baseline = play([], level);
+    const baseline = startCrowd(level);
+    while (baseline.finished === null && baseline.ticks < 3600) advance(baseline);
     const run = startCrowd(level, [piece]);
     while (run.finished === null && run.ticks < 3600) advance(run);
     assert.equal(run.atDeadline, level.people);
-    assert.ok(run.finished > 0 && run.finished < baseline.elapsed);
-    if (level === lobbyStage) assert.ok(run.exitArrivals.every(count => count > 0));
+    assert.ok(run.finished > 0 && run.finished < baseline.finished);
+    if (level === lobbyStage) assert.ok(run.exitArrivals[1] > baseline.exitArrivals[1]);
   }
 });
